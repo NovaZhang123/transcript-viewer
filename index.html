@@ -716,14 +716,14 @@ function voiceReason(err){
   if(/memory|allocation/i.test(msg))return '可用内存不足';
   if(/empty audio/i.test(msg))return '这句话未生成有效音频';
   if(/notallowed|suspended/i.test(msg))return '浏览器暂停了声音输出';
-  return '语音合成失败';
+  return '朗读失败 · '+msg.slice(0,120);
 }
 function rememberClip(key,clip){
   clips.delete(key);clips.set(key,clip);
   if(clips.size>24)clips.delete(clips.keys().next().value);
   return clip;
 }
-function synth(line,rate,id){
+async function synth(line,rate,id){
   const key=rate+' '+line;
   if(clips.has(key))return rememberClip(key,clips.get(key));
   if(inFlight.has(id+' '+key))return inFlight.get(id+' '+key);
@@ -805,6 +805,13 @@ async function primeAudio(lines,rate,id,ready){
   }
   return first;
 }
+async function prefetch(items,rate,id){
+  for(const item of items){
+    if(id!==epoch||loopLine)return;
+    const line=english(item);
+    if(/[a-z]/i.test(line))await synth(line,rate,id);
+  }
+}
 async function speakBlock(el,onDone,initial=false){
   const id=epoch,line=english(el);
   if(!/[a-z]/i.test(line)){queueMicrotask(()=>{if(id===epoch)onDone()});return}
@@ -829,10 +836,8 @@ async function speakBlock(el,onDone,initial=false){
     source.start();
     startWordScan(line,clip.duration*1000);
     updatePlayerUI();
-    if(!loopLine)for(const item of ttsBlocks.slice(ttsIdx,ttsIdx+5)){
-      const next=english(item);
-      if(next&&/[a-z]/i.test(next))synth(next,ttsRate,id).catch(()=>{});
-    }
+    if(!loopLine)prefetch(ttsBlocks.slice(ttsIdx,ttsIdx+5),ttsRate,id)
+      .catch(err=>console.warn('Kokoro 预读中断',err));
   }catch(err){
     if(id!==epoch)return;
     console.warn('Kokoro',err);
