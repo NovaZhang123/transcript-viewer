@@ -411,6 +411,7 @@ body{height:100dvh}
     <button class="tb-btn" id="btn-find" title="在当前文档中查找 (Ctrl+F)">查找</button>
     <button class="tb-btn" id="btn-copy" title="复制全文">复制全文</button>
     <select id="compute" class="tb-btn" style="max-width:128px" aria-label="Kokoro 加速方式" title="默认从本站加载约 76 MB。GPU 试用依赖外部网站，另需约 330 MB。"><option value="cpu">Kokoro · 本站</option><option value="gpu">GPU 试用（需外网）</option></select>
+    <button class="tb-btn" id="import-voice" title="下载受阻时，选择 Lilt-Kokoro-v1.zip，无需解压">导入语音包</button><input type="file" id="voice-file" hidden accept=".zip">
     <button class="tb-btn" id="btn-play" title="从当前阅读位置开始（空格暂停）">▶ 从这里读</button>
     <button class="tb-btn" id="btn-mark" title="标注模式：点击句子⭐标记重点">☆ 标注</button>
   </div>
@@ -725,6 +726,37 @@ function rememberClip(key,clip){
   return clip;
 }
 const compute=document.getElementById('compute');
+let voicePack=null;
+const packButton=document.getElementById('import-voice'),packInput=document.getElementById('voice-file');
+packButton.onclick=()=>packInput.click();
+packInput.onchange=async()=>{
+ const file=packInput.files[0];packInput.value='';
+ if(!file)return;
+ const meta={"heart.bin":[522240,"d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",39],"model-00.bin":[4194304,"5c4db420de796437dc338c2b5c18b5090e10c0212b8a28545b86c794cbd8f669",522321],"model-01.bin":[4194304,"c1092dc1b06b90df6c223dbd5a70e8af599f9f57389b135a764ed081c9717017",4716667],"model-02.bin":[4194304,"ee09df49aa9abf9aac2c2659819312051d76418fda708889bcd531f277e13d0b",8911013],"model-03.bin":[4194304,"47efb3b5ba2a9c41ca1fd89079693be24e277f88eb7b5f117eefb38aeaa18f26",13105359],"model-04.bin":[4194304,"8f8635aceb91ae4b099894b25152ecaef430cf017bb3cb4131234d553c3c762c",17299705],"model-05.bin":[4194304,"648ce2ad4aeac41b4cdfcd18d33e88bc4698662d8b5e1a7c7bbf7db8c1335750",21494051],"model-06.bin":[4194304,"8b83a3a0166c9e034628acd7eca538331cf50888f317b6e2ca2888866cfe1e46",25688397],"model-07.bin":[4194304,"bb0301f73f796cb27f7b9106a7c1d1214f13d8405eba82be258c82e3d3811f69",29882743],"model-08.bin":[4194304,"007cb1fd6ec8d550f5846100562d0f7cbc975d0d17fb1f16a244bf7ea3095105",34077089],"model-09.bin":[4194304,"82b96f7c5e089041bc88c40d21586dc4233ad0ee8fac5876fdd723d5e34e8937",38271435],"model-10.bin":[4194304,"573531b98cfa91a69c5c66c2696f2ea3473a12780aa2b91cdb91ff48c78d5ae3",42465781],"model-11.bin":[4194304,"05b91d4ee652e27fd1811f7339a39ca7ec63a96d98f331da97b651e74e8e83d8",46660127],"model-12.bin":[4194304,"a8a0716474e6ba829cbc87f2fa950e01881dd95f67d262e39032405ae783062b",50854473],"model-13.bin":[4194304,"89360d312685d3cfb70fe8c7cc870018db71233498f951ce04ea51d14c4880ef",55048819],"model-14.bin":[4194304,"de9f6f992bf390efc3276de430fee6411cc310b386a71e013ff6e8cd6aa99c05",59243165],"model-15.bin":[154184,"1361298405a7a7a195bc96326fd96f714cbf225c01d7681c697f7fa957009bb0",63437511],"wasm-00.bin":[4194304,"e57a2dc68da91d1e3159014e74969a0fdd1e929c5db739f3e07f947b2761ac2f",63591736],"wasm-01.bin":[4194304,"f14364af5b3a7a2f3bc1a8aa46fd4e59e63f0164bcda29e51a096b7947ca280e",67786081],"wasm-02.bin":[2821646,"0da3716fee58186e7f92aa633772839ffafddd090c989566e40ccee16905791d",71980426]};
+ const entries=Object.entries(meta);
+ if(file.size!==74816596){showToast('请选择完整的 Lilt-Kokoro-v1.zip，无需解压');return}
+ const resume=ttsActive||ttsPaused,pos=Math.max(0,ttsIdx-1);
+ stopSpeech();packButton.disabled=true;
+ try{
+   let cache,persisted=0;
+   try{cache=await caches.open('lilt-heart-static-v1')}catch{}
+   for(const [name,[size,sha,start]] of entries){
+     packButton.textContent='校验 '+(entries.findIndex(x=>x[0]===name)+1)+' / '+entries.length;
+     const part=file.slice(start,start+size);
+     const digest=await crypto.subtle.digest('SHA-256',await part.arrayBuffer());
+     if(Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')!==sha)throw Error(name+' 校验失败，请重新获取语音包');
+     if(cache)try{
+       await cache.put(new URL('./voice/'+name,location.href).href,new Response(part));
+       persisted++;
+     }catch{cache=null}
+   }
+   voicePack=file;compute.value='cpu';
+   showToast(persisted===entries.length?'语音包已导入并缓存':'语音包已就绪，本次页面有效');
+   if(resume&&!ttsActive&&!ttsPaused&&ttsBlocks[pos]?.isConnected)speakFromIdx(pos);
+ }catch(e){showToast(e.message)}
+ finally{packButton.disabled=false;packButton.textContent=voicePack?'语音包已导入':'导入语音包'}
+};
+
 let gpuLoaded=false,abortWorker=null,lookahead=0;
 function cancelWork(){
   epoch++;lookahead++;
@@ -770,7 +802,7 @@ async function synth(line,rate,id){
       if(model&&gpuLoaded!==gpu){model.terminate();model=null}
       gpuLoaded=gpu;
       if(!model){
-        const url=gpu?URL.createObjectURL(new Blob([workerText],{type:'text/javascript'})):new URL('./voice/reader.js',location.href);
+        const url=gpu?URL.createObjectURL(new Blob([workerText],{type:'text/javascript'})):new URL('./voice/reader-v2.js',location.href);
         model=new Worker(url,{type:'module'});
         if(gpu)URL.revokeObjectURL(url);
       }
@@ -799,7 +831,7 @@ async function synth(line,rate,id){
         else{settled=true;abortWorker=null;resolve(data.waves)}
       };
       abortWorker=()=>fail(Error('cancelled'));
-      try{w.postMessage({line,rate,gpu})}catch(e){fail(e)}
+      try{w.postMessage({line,rate,gpu,pack:gpu?null:voicePack})}catch(e){fail(e)}
     });
     let waves;
     const gpu=compute.value==='gpu';
