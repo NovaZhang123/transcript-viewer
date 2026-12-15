@@ -373,6 +373,10 @@ body{height:100dvh}
 #empty-state .big{font:600 11px system-ui;letter-spacing:3px;color:var(--muted)}
 #empty-state button{padding:12px 18px;background:var(--accent);color:white}
 #voice-progress{flex-shrink:0}
+#start-now[hidden]{display:none}
+#start-now{background:var(--accent);color:white}
+#voice-progress progress{vertical-align:middle}
+#voice-progress button{margin:3px 0 3px 4px}
 @media(min-width:769px) and (max-width:1100px){#doc-title{flex-basis:100%}#toolbar{padding:9px 14px}#sidebar{min-width:208px;width:208px}}
 @media(max-width:768px){
  #toolbar{padding:8px 10px 8px 48px;gap:5px}
@@ -410,7 +414,7 @@ body{height:100dvh}
     <button class="tb-btn" id="btn-play" title="从当前阅读位置开始（空格暂停）">▶ 从这里读</button>
     <button class="tb-btn" id="btn-mark" title="标注模式：点击句子⭐标记重点">☆ 标注</button>
   </div>
-    <div id="voice-progress" hidden style="padding:7px 16px;background:var(--surface);font-size:13px;color:var(--accent);border-bottom:1px solid var(--border)"><progress max="1" style="accent-color:var(--accent);width:min(28vw,220px);vertical-align:middle"></progress> <span role="status"></span> <button type="button" class="tb-btn" style="padding:3px 10px" id="use-system">立即用系统语音</button></div>
+    <div id="voice-progress" hidden style="padding:7px 16px;background:var(--surface);font-size:13px;color:var(--accent);border-bottom:1px solid var(--border)"><progress max="1" style="accent-color:var(--accent);width:min(28vw,220px);vertical-align:middle"></progress> <span role="status"></span> <button type="button" class="tb-btn" style="padding:3px 10px" id="start-now" hidden>现在就播</button> <button type="button" class="tb-btn" style="padding:3px 10px" id="use-system">用系统语音</button></div>
   <div id="jump-bar">
     <div class="jump-group" id="lesson-jump-group" style="display:none">
       <span class="jump-label">课时</span>
@@ -648,7 +652,11 @@ const workerText="let model;self.onmessage=async({data:{line,rate}})=>{try{\n   
 
 const panel=document.getElementById('voice-progress'),meter=panel.querySelector('progress'),label=panel.querySelector('span');
 let clock,waitingKey,activeKey,lastStage;
+const earlyButton=document.getElementById('start-now');
+let batch=null;
 function hideMeter(){
+  if(batch)batch.release();
+  batch=null;earlyButton.hidden=true;earlyButton.onclick=null;
   clearInterval(clock);panel.hidden=true;waitingKey=null;
 }
 function reportStage(p){
@@ -663,6 +671,10 @@ function reportStage(p){
   }else if(p.count>1){
     meter.value=(p.part-1)/p.count;
     text+=' '+p.part+' / '+p.count;
+  }
+  if(batch){
+    text='已备 '+batch.done+' / '+batch.total+' 句 · '+text;
+    if(!p.total)meter.value=batch.done/batch.total;
   }
   function tick(){
     const secs=Math.floor((Date.now()-start)/1000);
@@ -705,16 +717,21 @@ document.getElementById('use-system').onclick=()=>{
   const pos=Math.max(0,ttsIdx-1);
   stopSpeech();engine.value='system';speakFromIdx(pos);
 };
+function rememberClip(key,clip){
+  clips.delete(key);clips.set(key,clip);
+  if(clips.size>24)clips.delete(clips.keys().next().value);
+  return clip;
+}
 function synth(line,rate,id){
   const key=rate+' '+line;
-  if(clips.has(key))return clips.get(key);
+  if(clips.has(key))return rememberClip(key,clips.get(key));
   if(inFlight.has(id+' '+key))return inFlight.get(id+' '+key);
   const job=queue.then(async()=>{
     if(id!==epoch)return;
-    if(clips.has(key))return clips.get(key);
+    if(clips.has(key))return rememberClip(key,clips.get(key));
     const disk=await stored(key);
     if(id!==epoch)return;
-    if(disk.clip)return disk.clip;
+    if(disk.clip)return rememberClip(key,disk.clip);
     activeKey=key;lastStage={stage:model?'准备合成':'启动 Kokoro'};
     if(waitingKey===key)reportStage(lastStage);
     const waves=await new Promise((resolve,reject)=>{
@@ -744,8 +761,7 @@ function synth(line,rate,id){
     for(const w of waves){clip.copyToChannel(w,0,offset);offset+=w.length}
     if(id===epoch){
       disk.save?.(clip);
-      clips.set(key,clip);
-      if(clips.size>24)clips.delete(clips.keys().next().value);
+      rememberClip(key,clip);
     }
     return clip;
   });
@@ -753,19 +769,52 @@ function synth(line,rate,id){
   queue=job.catch(()=>{}).finally(()=>{inFlight.delete(id+' '+key);activeKey=null;lastStage=null});
   return job;
 }
-async function speakBlock(el,onDone){
+async function primeAudio(lines,rate,id,ready){
+  let release;
+  const skip=new Promise(resolve=>{release=()=>resolve(null)});
+  const state={done:0,total:lines.length,release};
+  if(lines.length>1)batch=state;
+  let first;
+  for(const line of lines){
+    if(id!==epoch)return;
+    waitingKey=rate+' '+line;
+    if(!clips.has(waitingKey)){
+      reportStage(activeKey===waitingKey&&lastStage?lastStage:{stage:activeKey?'等待合成':'检查本机缓存'});
+    }
+    let timer;
+    try{
+      const audio=synth(line,rate,id);
+      const task=first?audio:Promise.all([audio,ready]).then(([clip])=>clip);
+      const clip=await Promise.race([task,skip,new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(Error('Timeout')),90000)
+      })]);
+      if(id!==epoch)return;
+      if(!clip)break;
+      state.done++;
+      if(!first){
+        first=clip;
+        if(lines.length>1){
+          earlyButton.hidden=false;
+          earlyButton.onclick=release;
+        }
+      }
+    }catch(err){
+      if(!first)throw err;
+      console.warn('预读中断',err);break;
+    }finally{clearTimeout(timer)}
+  }
+  return first;
+}
+async function speakBlock(el,onDone,initial=false){
   const id=epoch,line=english(el);
   if(engine.value==='system'||failed)return systemBlock(el,onDone);
   if(!/[a-z]/i.test(line)){queueMicrotask(()=>{if(id===epoch)onDone()});return}
-  let timer;
   try{
     ctx??=new AudioContext();
     const ready=ctx.resume();
-    waitingKey=ttsRate+' '+line;
-    reportStage(activeKey===waitingKey&&lastStage?lastStage:{stage:activeKey?'等待上一段合成完成':'检查本机缓存'});
     highlightSentence(el);updatePlayerUI();
-    const [clip]=await Promise.race([Promise.all([synth(line,ttsRate,id),ready]),
-      new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('Timeout')),90000))]);
+    const lines=initial&&!loopLine?ttsBlocks.slice(ttsIdx-1,ttsIdx+4).map(english).filter(x=>/[a-z]/i.test(x)):[line];
+    const clip=await primeAudio(lines,ttsRate,id,ready);
     if(id!==epoch)return;
     hideMeter();
     source=ctx.createBufferSource();
@@ -778,7 +827,7 @@ async function speakBlock(el,onDone){
     source.start();
     startWordScan(line,clip.duration*1000);
     updatePlayerUI();
-    for(const item of ttsBlocks.slice(ttsIdx,ttsIdx+5)){
+    if(!loopLine)for(const item of ttsBlocks.slice(ttsIdx,ttsIdx+5)){
       const next=english(item);
       if(next&&/[a-z]/i.test(next))synth(next,ttsRate,id).catch(()=>{});
     }
@@ -789,7 +838,7 @@ async function speakBlock(el,onDone){
     hideMeter();
     showToast('Kokoro 暂不可用，已切换系统语音');
     systemBlock(el,onDone);
-  }finally{clearTimeout(timer)}
+  }
 }
 function systemBlock(el,onDone){
   const id=epoch;
@@ -819,6 +868,7 @@ function systemBlock(el,onDone){
 }
 function speakFromIdx(startIdx) {
 
+  let initial=true;
   ttsIdx = startIdx;
   ttsActive = true;
   ttsPaused = false;
@@ -836,7 +886,8 @@ function speakFromIdx(startIdx) {
     }
     const el = ttsBlocks[ttsIdx];
     ttsIdx++;
-    ttsUtterance=null; speakBlock(el,()=>{if(loopLine)ttsIdx--;next()});
+    const prime=initial;initial=false;
+    ttsUtterance=null; speakBlock(el,()=>{if(loopLine)ttsIdx--;next()},prime);
   }
   next();
 }
