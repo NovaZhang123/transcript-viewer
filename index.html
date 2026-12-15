@@ -711,9 +711,10 @@ async function speakBlock(el,onDone){
     hideMeter();
     source=ctx.createBufferSource();
     source.buffer=clip;
+    source.connect(ctx.destination);
     source.onended=()=>{
       if(id!==epoch)return;
-      source=null;finishWordScan();onDone();
+      source.disconnect();source=null;finishWordScan();onDone();
     };
     source.start();
     startWordScan(line,clip.duration*1000);
@@ -823,7 +824,7 @@ function pauseOrResume() {
 }
 function stopSpeech() {
   epoch++;clearTimeout(pendingNav);
-  if(source){source.onended=null;source.stop();source=null}
+  if(source){source.onended=null;source.stop();source.disconnect();source=null}
   hideMeter();
   ttsUtterance=null;
   ttsActive = false;
