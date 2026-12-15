@@ -392,6 +392,8 @@ body{height:100dvh}
 }
 #pb-label{font-size:12px;color:var(--accent)}
 @media(max-width:650px){#player-bar{flex-wrap:wrap}#pb-progress{flex:1 0 100%;order:5}#ws-strip{bottom:76px}#pb-counter{margin-left:auto}}
+.page-play{font:500 12px system-ui;border:1px solid var(--border);background:var(--surface);color:var(--accent);padding:4px 10px;cursor:pointer;border-radius:16px;white-space:nowrap}
+.page-play:hover,.page-play:focus-visible{background:var(--accent-light);border-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -417,7 +419,7 @@ body{height:100dvh}
     <button class="tb-btn" id="btn-play" title="从当前阅读位置开始（空格暂停）">▶ 从这里读</button>
     <button class="tb-btn" id="btn-mark" title="标注模式：点击句子⭐标记重点">☆ 标注</button>
   </div>
-    <div id="voice-progress" hidden style="padding:7px 16px;background:var(--surface);font-size:13px;color:var(--accent);border-bottom:1px solid var(--border)"><progress max="1" style="accent-color:var(--accent);width:min(28vw,220px);vertical-align:middle"></progress> <span role="status"></span> <button type="button" class="tb-btn" style="padding:3px 10px" id="start-now" hidden>现在就播</button> <button type="button" class="tb-btn" style="padding:3px 10px" id="retry-line" hidden>重试当前句</button></div>
+    <div id="voice-progress" hidden style="padding:7px 16px;background:var(--surface);font-size:13px;color:var(--accent);border-bottom:1px solid var(--border)"><progress max="1" style="accent-color:var(--accent);width:min(28vw,220px);vertical-align:middle"></progress> <span role="status"></span> <button type="button" class="tb-btn" style="padding:3px 10px" id="start-now" title="不等整页备好，可能中途停顿" hidden>提前播放</button> <button type="button" class="tb-btn" style="padding:3px 10px" id="retry-line" hidden>重试当前句</button></div>
   <div id="jump-bar">
     <div class="jump-group" id="lesson-jump-group" style="display:none">
       <span class="jump-label">课时</span>
@@ -428,8 +430,8 @@ body{height:100dvh}
   </div>
   <div id="reading-tools" hidden style="display:none">
     <span id="position"></span>
-    <select id="scope" class="tb-btn" aria-label="播放范围"><option value="lesson">到本课末</option><option value="page">到本页末</option><option value="one">只读一句</option><option value="all">全文从头</option></select>
-    <button class="tb-btn" id="prep">预备 5 句</button>
+    <select id="scope" class="tb-btn" aria-label="播放范围"><option value="lesson">逐页连读 · 本课</option><option value="page">只读本页</option><option value="one">只读一句</option><option value="all">逐页连读 · 全文</option></select>
+    <button class="tb-btn" id="prep">预备本页</button>
     <button class="tb-btn" id="smaller" aria-label="缩小字号">A−</button><button class="tb-btn" id="larger" aria-label="放大字号">A+</button>
   </div>
   <div id="find-bar">
@@ -675,7 +677,7 @@ function reportStage(p){
     text+=' '+p.part+' / '+p.count;
   }
   if(batch){
-    text='已备 '+batch.done+' / '+batch.total+' 句 · '+text;
+    text='P'+batch.page+' · 已备 '+batch.done+' / '+batch.total+' 句 · '+text;
     if(!p.total)meter.value=batch.done/batch.total;
   }
   function tick(){
@@ -762,7 +764,7 @@ packInput.onchange=async()=>{
 
 let gpuLoaded=false,abortWorker=null,lookahead=0;
 function cancelWork(){
-  epoch++;lookahead++;preparing=false;pendingNext=null;if(pendingPlay){pendingPlay();pendingPlay=null}
+  epoch++;lookahead++;openedPage=-1;preload=null;preparing=false;pendingNext=null;if(pendingPlay){pendingPlay();pendingPlay=null}
   if(abortWorker)abortWorker();
 }
 async function quickCache(key){
@@ -861,87 +863,115 @@ async function synth(line,rate,id){
   queue=job.catch(()=>{}).finally(()=>{inFlight.delete(id+' '+key);activeKey=null;lastStage=null;abortWorker=null});
   return job;
 }
-async function primeAudio(lines,rate,id,ready){
-  let release;
-  const skip=new Promise(resolve=>{release=()=>resolve(null)});
-  const state={done:0,total:lines.length,release};
-  if(lines.length>1)batch=state;
-  let first;
-  for(const line of lines){
-    if(id!==epoch)return;
-    waitingKey=rate+' '+line;
-    if(!clips.has(waitingKey)){
-      if(activeKey&&activeKey!==waitingKey&&abortWorker){
-        const old=abortWorker;
-        setTimeout(()=>{
-          if(epoch===id&&waitingKey===rate+' '+line&&old===abortWorker&&activeKey!==waitingKey)old();
-        },1500);
-      }
-      reportStage(activeKey===waitingKey&&lastStage?lastStage:{stage:activeKey?'优先准备当前句':'检查本机缓存'});
-    }
-    try{
-      const audio=synth(line,rate,id);
-      const task=first?audio:Promise.all([audio,ready]).then(([clip])=>clip);
-      const clip=await Promise.race([task,skip]);
-      if(id!==epoch)return;
-      if(!clip)break;
-      state.done++;
-      if(!first){
-        first=clip;
-        if(lines.length>1){
-          earlyButton.hidden=false;
-          earlyButton.onclick=()=>{if(ttsPaused)pauseOrResume();release()};
-        }
-      }
-    }catch(err){
-      if(!first)throw err;
-      console.warn('预读中断',err);break;
-    }
-  }
-  return first;
+let pendingPlay=null,pendingNext=null,preparing=false;
+const pageAudio=new Map();
+let openedPage=-1,preload=null;
+function endOfPage(list,i){
+  if(i>=list.length)return list.length;
+  const p=pageOf(list[i]);
+  while(i<list.length&&pageOf(list[i])===p)i++;
+  return i;
 }
-let pendingPlay=null, pendingNext=null, preparing=false, aheadLimit=5;
-function bufferLabel(stalled=false){
-  if(!ttsPaused||!retryLine.hidden||!ttsIdx)return;
-  const start=source||pendingNext?ttsIdx:ttsIdx-1;
+function clipKey(el){return ttsRate+' '+english(el)}
+function pinPages(list,start){
+  const end=endOfPage(list,endOfPage(list,start));
+  const wanted=new Set(list.slice(start,end).map(clipKey));
+  for(const key of pageAudio.keys())if(!wanted.has(key))pageAudio.delete(key);
+  for(const key of wanted)if(clips.has(key))pageAudio.set(key,clips.get(key));
+}
+async function getLine(el,id){
+  const key=clipKey(el);
+  if(pageAudio.has(key))return pageAudio.get(key);
+  const result=await synth(english(el),ttsRate,id);
+  if(id===epoch&&result)pageAudio.set(key,result);
+  return result;
+}
+function pageStatus(start,end){
   let count=0,seconds=0;
-  const limit=loopLine?(source?0:1):Math.min(30,ttsBlocks.length-start);
-  for(let k=0;k<limit;k++){
-    const clip=clips.get(ttsRate+' '+english(ttsBlocks[start+k]));
+  for(let i=start;i<end;i++){
+    const clip=pageAudio.get(clipKey(ttsBlocks[i]));
     if(!clip)break;
     count++;seconds+=clip.duration;
   }
-  const state=stalled?'预读中断':loopLine?'单句循环':count<limit?'继续预读':start+count>=ttsBlocks.length?'已备至末尾':'缓冲已满';
-  const info=document.getElementById('pb-label');
-  info.textContent='已暂停 · '+state+' · '+count+'/'+limit+' 句'+(count?' · 约 '+Math.round(seconds)+' 秒':'');
+  return {count,seconds,total:end-start};
+}
+function bufferLabel(stalled=false){
+  if(!ttsIdx||!retryLine.hidden||(!ttsPaused&&!ttsActive))return;
+  const i=ttsIdx-1,here=pageOf(ttsBlocks[i])+1;
+  const end=endOfPage(ttsBlocks,i),next=endOfPage(ttsBlocks,end);
+  const a=pageStatus(i,end),b=pageStatus(end,next);
+  let msg='P'+here+' · '+(a.count===a.total?'本页已备好':'本页 '+a.count+'/'+a.total+' 句');
+  if(loopLine)msg+=' · 单句循环';
+  else if(stalled)msg+=' · 预读中断，翻页时重试';
+  else if(next>end&&a.count===a.total)msg+=' · P'+(pageOf(ttsBlocks[end])+1)+' '+(b.count===b.total?'已备好':b.count+'/'+b.total+' 句');
+  if(ttsPaused){
+    const from=source||pendingNext?ttsIdx:i;
+    const ahead=pageStatus(from,loopLine?i+1:next);
+    msg='已暂停 · '+msg+(ahead.count?' · 已备约 '+Math.round(ahead.seconds)+' 秒':'');
+  }
+  document.getElementById('pb-label').textContent=msg;
 }
 async function fillAhead(){
-  const id=epoch,turn=++lookahead,rate=ttsRate,start=ttsIdx;
-  if(loopLine||!start||(!ttsPaused&&!ttsActive))return;
-  const end=Math.min(ttsBlocks.length,start+aheadLimit-(pendingPlay?1:0));
+  if(!ttsIdx||(!ttsActive&&!ttsPaused)||loopLine)return;
+  const id=epoch,start=ttsIdx-1,turn=lookahead;
+  const end=endOfPage(ttsBlocks,endOfPage(ttsBlocks,start));
+  if(preload?.end===end&&preload.id===id&&preload.turn===turn)return;
+  const task=preload={end,id,turn};
   try{
     for(let i=start;i<end;i++){
-      if(id!==epoch||turn!==lookahead||loopLine)return;
-      const line=english(ttsBlocks[i]);
-      if(/[a-z]/i.test(line))await synth(line,rate,id);
+      if(id!==epoch||turn!==lookahead||loopLine||preload!==task)return;
+      if(pageAudio.has(clipKey(ttsBlocks[i])))continue;
+      await getLine(ttsBlocks[i],id);
       if(id===epoch&&turn===lookahead)bufferLabel();
     }
-  }catch(err){
-    if(id===epoch&&turn===lookahead){bufferLabel(true);console.warn('Kokoro 预读中断',err)}
+  }catch(e){
+    if(id===epoch&&turn===lookahead){preload=null;bufferLabel(true);console.warn('预读暂停',e)}
   }
 }
-async function speakBlock(el,onDone,initial=false){
-  const id=epoch,line=english(el);++lookahead;preparing=true;
+async function primePage(start,id,ready){
+  const p=pageOf(ttsBlocks[start]);
+  const firstVisit=p!==openedPage;
+  if(firstVisit){
+    openedPage=p;lookahead++;preload=null;
+    pinPages(ttsBlocks,start);
+  }
+  const end=firstVisit&&!loopLine?endOfPage(ttsBlocks,start):start+1;
+  let release,first;
+  const skip=new Promise(r=>{release=()=>r(null)});
+  const state={page:p+1,done:0,total:end-start,release};
+  batch=state;
+  for(let i=start;i<end;i++){
+    if(id!==epoch)return;
+    const el=ttsBlocks[i],key=clipKey(el);
+    waitingKey=key;
+    if(!pageAudio.has(key)){
+      reportStage(activeKey===key&&lastStage?lastStage:{stage:'准备本页语音'});
+      if(first){
+        earlyButton.hidden=false;
+        earlyButton.onclick=()=>{if(ttsPaused)pauseOrResume();release()};
+      }
+    }
+    const audio=getLine(el,id);
+    const clip=await Promise.race([first?audio:Promise.all([audio,ready]).then(r=>r[0]),skip]);
+    if(id!==epoch)return;
+    if(!clip)break;
+    first??=clip;
+    state.done++;
+    if(end-start>1)bufferLabel();
+  }
+  return first;
+}
+async function speakBlock(el,onDone){
+  const id=epoch,line=english(el);preparing=true;
   if(!/[a-z]/i.test(line)){queueMicrotask(()=>{if(id===epoch)onDone()});return}
   try{
     ctx??=new AudioContext();
-    const ready=new Promise((resolve,reject)=>{
+    const ready=ctx.state==='running'?Promise.resolve():new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(Error('suspended')),8000);
       ctx.resume().then(resolve,reject).finally(()=>clearTimeout(timer));
     });
     highlightSentence(el);updatePlayerUI();
-    const lines=initial&&!loopLine?ttsBlocks.slice(ttsIdx-1,ttsIdx+4).map(english).filter(x=>/[a-z]/i.test(x)):[line];
-    const clip=await primeAudio(lines,ttsRate,id,ready);
+    const clip=await primePage(ttsIdx-1,id,ready);
     if(id!==epoch)return;
     hideMeter();
     while(ttsPaused){
@@ -960,7 +990,7 @@ async function speakBlock(el,onDone,initial=false){
     };
     source.start();
     startWordScan(line,clip.duration*1000);
-    updatePlayerUI();
+    updatePlayerUI();bufferLabel();
     fillAhead();
   }catch(err){
     if(id!==epoch)return;
@@ -978,7 +1008,7 @@ async function speakBlock(el,onDone,initial=false){
 }
 function speakFromIdx(startIdx) {
 
-  let initial=true;
+
   ttsIdx = startIdx;
   ttsActive = true;
   ttsPaused = false;
@@ -996,8 +1026,8 @@ function speakFromIdx(startIdx) {
     }
     const el = ttsBlocks[ttsIdx];
     ttsIdx++;
-    const prime=initial;initial=false;
-    speakBlock(el,()=>{if(loopLine)ttsIdx--;next()},prime);
+
+    speakBlock(el,()=>{if(loopLine)ttsIdx--;next()});
   }
   next();
 }
@@ -1012,18 +1042,18 @@ function pauseOrResume() {
     if(source){ctx.resume();resumeWordScan()}
     else if(pendingNext){const next=pendingNext;pendingNext=null;ctx.resume();next()}
     else if(pendingPlay){const play=pendingPlay;pendingPlay=null;ctx.resume();play()}
-    else if(preparing){ctx.resume();if(batch?.done)batch.release()}
+    else if(preparing){ctx.resume()}
     else {hideMeter();speakFromIdx(pos)}
   }else{
     ttsPaused=true;ttsActive=false;
-    aheadLimit=30;
+
     if(source){ctx.suspend();pauseWordScan();fillAhead()}
-    else if(batch?.done)batch.release();
+
   }
   updatePlayerUI();bufferLabel();
 }
 function stopSpeech() {
-  aheadLimit=5;cancelPrep();loopLine=false;byId("repeat").textContent="↻ 单句";byId("repeat").setAttribute("aria-pressed","false");
+  cancelPrep();loopLine=false;byId("repeat").textContent="↻ 单句";byId("repeat").setAttribute("aria-pressed","false");
   cancelWork();clearTimeout(pendingNav);
   if(source){source.onended=null;source.stop();source.disconnect();source=null}
   hideMeter();
@@ -1060,7 +1090,7 @@ function readingRange(el){
   const end=mode==='page'?i+1:bookPages.length;
   const list=bookPages.slice(!el&&mode==='all'?0:i,end).flatMap(b=>Array.from(b.querySelectorAll('.sent')));
   const y=area.getBoundingClientRect().top+3;
-  const start=el?list.indexOf(el):mode==='all'?0:list.findIndex(a=>a.getBoundingClientRect().bottom>y);
+  const start=el?list.indexOf(el):mode==='all'||mode==='page'?0:list.findIndex(a=>a.getBoundingClientRect().bottom>y);
   let portion=list.slice(Math.max(0,start));
   if(mode==='lesson'){
     const cutoff=portion.findIndex((a,j)=>j>0&&/^第[一二三四五六七八九十百千万]+课时/.test(a.textContent.trim()));
@@ -1076,32 +1106,39 @@ function readingRange(el){
 }
 function startReading(el){
   if(!currentDocId){showToast('请先选择课件');return}
-  const range=readingRange(el);
-  stopSpeech();
+  playRows(readingRange(el));
+}
+function playRows(range){
+  if(byId('prep').dataset.busy&&range.length&&pageOf(range[0])===prepPage)cancelPrep();
+  else stopSpeech();
   ttsBlocks=range;
   if(!range.length){showToast('这里没有可朗读的内容');return}
   speakFromIdx(0);
 }
 function speakSent(el){startReading(el)}
 function speakAll(){startReading(null)}
+let prepPage=-1;
 function cancelPrep(){
-  prepId++;byId('prep').textContent='预备 5 句';byId('prep').dataset.busy='';
+  prepPage=-1;
+  prepId++;byId('prep').textContent='预备本页';byId('prep').dataset.busy='';
 }
 byId('prep').onclick=async()=>{
   const btn=byId('prep');
   if(btn.dataset.busy){stopSpeech();return}
-  if(ttsActive||ttsPaused){showToast('朗读时会自动预备后面的句子');return}
-  const list=readingRange().slice(0,5);
+  if(ttsActive||ttsPaused){showToast('正在逐页预读，暂停时也会继续');return}
+  const page=visiblePage();
+  const list=Array.from(bookPages[page]?.querySelectorAll('.sent')||[]).filter(el=>/[a-z]/i.test(english(el)));
   if(!list.length)return showToast('这里没有可朗读的英文');
   stopSpeech();
   const id=epoch,token=prepId;
-  btn.dataset.busy='1';
+  pinPages(list,0);
+  prepPage=page;btn.dataset.busy='1';
   try{
     ctx??=new AudioContext();
     for(let i=0;i<list.length;i++){
       if(token!==prepId)return;
-      btn.textContent='取消预备 '+i+'/'+list.length;
-      await synth(english(list[i]),ttsRate,id);
+      btn.textContent='P'+(page+1)+' · '+i+'/'+list.length+' 取消';
+      await getLine(list[i],id);
     }
     if(token===prepId)showToast('已预备 '+list.length+' 句，随时可以听');
   }catch(err){if(token===prepId)showToast(voiceReason(err)+'，请重新预备')}
@@ -1109,7 +1146,7 @@ byId('prep').onclick=async()=>{
 };
 byId('scope').onchange=stopSpeech;
 byId('repeat').onclick=()=>{
-  loopLine=!loopLine;
+  loopLine=!loopLine;lookahead++;preload=null;
   byId('repeat').textContent=loopLine?'↻ 循环中':'↻ 单句';
   byId('repeat').setAttribute('aria-pressed',String(loopLine));
   if(source||pendingPlay)fillAhead();
@@ -1144,6 +1181,7 @@ function loadDoc(id) {
   if(location.hash&&new URLSearchParams(location.hash.slice(1)).has('file'))history.replaceState(null,'',location.pathname+location.search);
   byId('sidebar').classList.remove('open');byId('sidebar-overlay').classList.remove('open');
   currentDocId = id;
+  pageAudio.clear();
   const doc = DOCS.find(d => d.id === id);
   if (!doc) return;
 
@@ -1200,6 +1238,15 @@ function loadDoc(id) {
     const label = document.createElement('div');
     label.className = 'page-label';
     label.textContent = `Page ${pageNums[i] || (i + 1)}`;
+    const listen=document.createElement('button');
+    listen.className='page-play';
+    listen.textContent='▷ 听本页';
+    listen.title='整页准备好后播放，读完本页自动停止';
+    listen.addEventListener('click',()=>{
+      const rows=Array.from(block.querySelectorAll('.sent')).filter(x=>/[a-z]/i.test(english(x)));
+      playRows(rows);
+    });
+    label.appendChild(listen);
     block.appendChild(label);
 
     const textEl = document.createElement('div');
