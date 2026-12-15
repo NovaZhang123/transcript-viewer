@@ -354,6 +354,7 @@ body:not(.player-on) #toast{bottom:24px}
     <div id="doc-title">请选择课件</div>
     <button class="tb-btn" id="btn-find" title="在当前文档中查找 (Ctrl+F)">🔍 查找</button>
     <button class="tb-btn" id="btn-copy" title="复制全文">📋 复制全文</button>
+    <select class="tb-btn" id="engine" aria-label="朗读引擎" title="Kokoro 美式女声 · 首次需联网下载模型"><option value="heart">Kokoro · 美音</option><option value="system">系统语音</option></select>
     <button class="tb-btn" id="btn-play" title="朗读全文 (空格键暂停)">▶ 朗读全文</button>
     <button class="tb-btn" id="btn-mark" title="标注模式：点击句子⭐标记重点">⭐ 标注</button>
   </div>
@@ -494,7 +495,7 @@ function highlightSentence(el) {
 }
 
 /* ===== Word-level scan engine ===== */
-function startWordScan(text) {
+function startWordScan(text,ms) {
   stopWordScan();
   updateScanStrip(text);
   const wordRe = /(\S+)(\s*)/g;
@@ -507,7 +508,8 @@ function startWordScan(text) {
     cumulative += wDur;
     scanWords.push({ dur: wDur, cum: cumulative });
   }
-  scanDuration = cumulative;
+  if(ms&&cumulative)for(const word of scanWords)word.cum*=ms/cumulative;
+  scanDuration = ms||cumulative;
   scanStartTime = performance.now();
   scanPauseOffset = 0;
   scanCurWi = -1;
@@ -579,30 +581,105 @@ function updateScanStripWord(wi) {
 }
 
 /* ===== Speak a sentence ===== */
-function speakBlock(el, onDone) {
+const engine=document.getElementById('engine');
+let epoch=0, ctx, source, model, failed=false, pendingNav, queue=Promise.resolve();
+const clips=new Map();
+try{if(localStorage.viewerVoice==='system')engine.value='system'}catch{}
+engine.onchange=()=>{
+  stopSpeech(); failed=false;
+  try{localStorage.viewerVoice=engine.value}catch{}
+};
+function synth(line,rate,id){
+  const key=rate+' '+line;
+  if(clips.has(key))return clips.get(key);
+  const job=queue.then(async()=>{
+    if(id!==epoch)return;
+    if(!model){
+      const {KokoroTTS}=await import('https://esm.sh/kokoro-js@1.2.1?bundle');
+      model=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm'});
+    }
+    if(id!==epoch)return;
+    const parts=line.replace(/’/g,"'").match(/.{1,180}(?:\s+|$)|.{1,180}/gs)||[];
+    const waves=[];
+    for(const part of parts){
+      if(id!==epoch)return;
+      const wave=await model.generate(part.trim(),{voice:'af_heart',speed:rate});
+      if(!wave.audio?.length||!wave.audio.some(v=>Math.abs(v)>.001))throw Error('Empty audio');
+      waves.push(wave.audio.slice());
+    }
+    const clip=ctx.createBuffer(1,waves.reduce((n,w)=>n+w.length,0),24000);
+    let offset=0;
+    for(const w of waves){clip.copyToChannel(w,0,offset);offset+=w.length}
+    if(id===epoch){
+      clips.set(key,clip);
+      if(clips.size>24)clips.delete(clips.keys().next().value);
+    }
+    return clip;
+  });
+  queue=job.catch(()=>{});
+  return job;
+}
+async function speakBlock(el,onDone){
+  const id=epoch,line=el.textContent.trim();
+  if(engine.value==='system'||failed||!/[a-z]/i.test(line))return systemBlock(el,onDone);
+  let timer;
+  try{
+    ctx??=new AudioContext();
+    const ready=ctx.resume();
+    engine.options[0].textContent=model?'合成中…':'加载 Kokoro…';
+    highlightSentence(el);
+    const [clip]=await Promise.race([Promise.all([synth(line,ttsRate,id),ready]),
+      new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('Timeout')),90000))]);
+    if(id!==epoch)return;
+    engine.options[0].textContent='Kokoro · 美音';
+    source=ctx.createBufferSource();
+    source.buffer=clip;
+    source.onended=()=>{
+      if(id!==epoch)return;
+      source=null;finishWordScan();onDone();
+    };
+    source.start();
+    startWordScan(line,clip.duration*1000);
+    updatePlayerUI();
+    const next=ttsBlocks[ttsIdx]?.textContent.trim();
+    if(next&&/[a-z]/i.test(next))synth(next,ttsRate,id).catch(()=>{});
+  }catch(err){
+    if(id!==epoch)return;
+    console.warn('Kokoro',err);
+    failed=true;engine.value='system';
+    engine.options[0].textContent='Kokoro · 美音';
+    showToast('Kokoro 暂不可用，已切换系统语音');
+    systemBlock(el,onDone);
+  }finally{clearTimeout(timer)}
+}
+function systemBlock(el,onDone){
+  const id=epoch;
+  if(!window.speechSynthesis){stopSpeech();showToast('系统语音不可用');return}
+
   if (!el) { if (onDone) onDone(); return; }
   const text = el.textContent.trim();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'en-US'; u.rate = ttsRate;
   ttsUtterance = u;
-  u.onstart = () => {
+  u.onstart = () => { if(id!==epoch)return;
     highlightSentence(el);
     startWordScan(text);
     updatePlayerUI();
   };
-  u.onend = () => {
+  u.onend = () => { if(id!==epoch)return;
     finishWordScan();
     if (onDone) onDone();
   };
-  u.onerror = e => {
+  u.onerror = e => { if(id!==epoch)return;
     if (e.error === 'interrupted' || e.error === 'cancelled') { stopWordScan(); return; }
     finishWordScan();
     if (onDone) onDone();
   };
+  if(window.speechSynthesis.paused)window.speechSynthesis.resume();
   window.speechSynthesis.speak(u);
 }
 function speakFromIdx(startIdx) {
-  if (!('speechSynthesis' in window)) { showToast('此浏览器不支持语音'); return; }
+
   ttsIdx = startIdx;
   ttsActive = true;
   ttsPaused = false;
@@ -613,7 +690,7 @@ function speakFromIdx(startIdx) {
     if (ttsIdx >= ttsBlocks.length) {
       const didNav = navigateNextDoc();
       if (didNav) {
-        setTimeout(() => {
+        pendingNav=setTimeout(() => {
           ttsBlocks = Array.from(document.querySelectorAll('.sent'));
           speakFromIdx(0);
         }, 500);
@@ -628,7 +705,7 @@ function speakFromIdx(startIdx) {
     }
     const el = ttsBlocks[ttsIdx];
     ttsIdx++;
-    speakBlock(el, next);
+    ttsUtterance=null; speakBlock(el, next);
   }
   next();
 }
@@ -638,6 +715,12 @@ function pauseOrResume() {
     if (!ttsBlocks.length) { showToast('当前文档无内容'); return; }
     speakFromIdx(0);
     return;
+  }
+  if(!ttsUtterance||source){
+    const pos=Math.max(0,ttsIdx-1);
+    if(ttsPaused){ttsPaused=false;ttsActive=true;if(source){ctx.resume();resumeWordScan()}else speakFromIdx(pos)}
+    else{ttsPaused=true;ttsActive=false;if(source){ctx.suspend();pauseWordScan()}else{epoch++;engine.options[0].textContent='Kokoro · 美音'}}
+    updatePlayerUI();return;
   }
   if (ttsPaused) {
     ttsPaused = false;
@@ -649,7 +732,7 @@ function pauseOrResume() {
     } else {
       // 浏览器丢弃了暂停的 utterance — 从当前位置重新开始
       ss.cancel();
-      const restartIdx = Math.max(0, ttsIdx);
+      const restartIdx = Math.max(0, ttsIdx-1);
       speakFromIdx(restartIdx);
     }
     updatePlayerUI();
@@ -662,6 +745,10 @@ function pauseOrResume() {
   }
 }
 function stopSpeech() {
+  epoch++;clearTimeout(pendingNav);
+  if(source){source.onended=null;source.stop();source=null}
+  engine.options[0].textContent='Kokoro · 美音';
+  ttsUtterance=null;
   ttsActive = false;
   ttsPaused = false;
   ttsIdx = 0;
@@ -672,7 +759,7 @@ function stopSpeech() {
   hidePlayerBar();
 }
 function speakSent(el) {
-  if (!('speechSynthesis' in window)) { showToast('此浏览器不支持语音'); return; }
+
   stopSpeech();
   ttsBlocks = Array.from(document.querySelectorAll('.sent'));
   const idx = ttsBlocks.indexOf(el);
