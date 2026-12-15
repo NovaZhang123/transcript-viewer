@@ -584,6 +584,7 @@ function updateScanStripWord(wi) {
 /* ===== Speak a sentence ===== */
 const engine=document.getElementById('engine');
 let epoch=0, ctx, source, model, failed=false, pendingNav, queue=Promise.resolve();
+const workerText="let model;self.onmessage=async({data:{line,rate}})=>{try{\n    if(!model){\r\n      const {KokoroTTS}=await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');\r\n      model=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm'});\r\n    }\r\n    \r\n    const parts=line.replace(/’/g,\"'\").match(/.{1,180}(?:\\s+|$)|.{1,180}/gs)||[];\r\n    const waves=[];\r\n    for(const part of parts){\r\n      \r\n      const wave=await model.generate(part.trim(),{voice:'af_heart',speed:rate});\r\n      if(!wave.audio?.length||!wave.audio.some(v=>Math.abs(v)>.001))throw Error('Empty audio');\r\n      waves.push(wave.audio.slice());\r\n    }\r\n\nself.postMessage({waves},waves.map(x=>x.buffer))\n}catch(e){self.postMessage({error:String(e)})}}";
 const clips=new Map();
 try{if(localStorage.viewerVoice==='system')engine.value='system'}catch{}
 engine.onchange=()=>{
@@ -595,19 +596,23 @@ function synth(line,rate,id){
   if(clips.has(key))return clips.get(key);
   const job=queue.then(async()=>{
     if(id!==epoch)return;
-    if(!model){
-      const {KokoroTTS}=await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');
-      model=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm'});
-    }
+    const waves=await new Promise((resolve,reject)=>{
+      if(!model){
+        const url=URL.createObjectURL(new Blob([workerText],{type:'text/javascript'}));
+        model=new Worker(url,{type:'module'});
+        URL.revokeObjectURL(url);
+      }
+      const w=model;
+      const timer=setTimeout(()=>fail(Error('Worker timeout')),88000);
+      function fail(err){clearTimeout(timer);w.terminate();model=null;reject(err)}
+      w.onerror=e=>fail(Error(e.message));
+      w.onmessage=({data})=>{
+        clearTimeout(timer);
+        if(data.error)fail(Error(data.error));else resolve(data.waves);
+      };
+      w.postMessage({line,rate});
+    });
     if(id!==epoch)return;
-    const parts=line.replace(/’/g,"'").match(/.{1,180}(?:\s+|$)|.{1,180}/gs)||[];
-    const waves=[];
-    for(const part of parts){
-      if(id!==epoch)return;
-      const wave=await model.generate(part.trim(),{voice:'af_heart',speed:rate});
-      if(!wave.audio?.length||!wave.audio.some(v=>Math.abs(v)>.001))throw Error('Empty audio');
-      waves.push(wave.audio.slice());
-    }
     const clip=ctx.createBuffer(1,waves.reduce((n,w)=>n+w.length,0),24000);
     let offset=0;
     for(const w of waves){clip.copyToChannel(w,0,offset);offset+=w.length}
