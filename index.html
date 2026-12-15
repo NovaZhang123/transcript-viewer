@@ -345,7 +345,6 @@ body{height:100dvh}
 #doc-title{font-size:14px;min-width:145px}
 .tb-btn{font-size:12px;padding:7px 11px;border-radius:8px;background:transparent}
 #btn-play,#btn-play:hover{background:var(--accent);border-color:var(--accent);color:white;font-weight:600}
-#discuss{color:var(--accent);background:var(--accent-light);border:none}
 #jump-bar{padding:7px 20px;gap:5px;background:var(--surface)}
 .jump-group{overflow-x:auto;max-width:100%;scrollbar-width:thin;padding-bottom:2px}
 .jump-group+.jump-group::before{display:none}
@@ -425,7 +424,6 @@ body{height:100dvh}
     <select id="scope" class="tb-btn" aria-label="播放范围"><option value="lesson">到本课末</option><option value="page">到本页末</option><option value="one">只读一句</option><option value="all">全文从头</option></select>
     <button class="tb-btn" id="prep">预备 5 句</button>
     <button class="tb-btn" id="smaller" aria-label="缩小字号">A−</button><button class="tb-btn" id="larger" aria-label="放大字号">A+</button>
-    <button class="tb-btn" id="discuss" title="复制选中文字或当前页、课时和定位链接，不自动发送">复制给 Aether ↗</button>
   </div>
   <div id="find-bar">
     <input id="find-input" type="text" placeholder="在文档中查找...">
@@ -982,26 +980,6 @@ byId('pick').onclick=()=>{
   if(innerWidth<=768)byId('hamburger').click();
   byId('search-input').focus();
 };
-let excerpt;
-document.addEventListener('selectionchange',()=>{
-  const sel=getSelection();
-  if(sel?.isCollapsed)return;
-  if(byId('doc-content').contains(sel.anchorNode)&&byId('doc-content').contains(sel.focusNode)){
-    excerpt={text:sel.toString().trim(),page:pageOf(sel.getRangeAt(0).startContainer.parentElement)};
-  }
-});
-byId('discuss').onpointerdown=e=>{if(getSelection()?.isCollapsed)excerpt=null;else e.preventDefault()};
-byId('discuss').onclick=async()=>{
-  const sel=!getSelection()?.isCollapsed&&excerpt?.text?excerpt:null;
-  const i=sel?sel.page:visiblePage(),doc=DOCS.find(d=>d.id===currentDocId);
-  const activity=(doc.activities||[]).filter(a=>a.page_idx<=i).pop();
-  const u=new URL(location.href);u.hash=new URLSearchParams({file:doc.file_id||doc.id,page:i+1});
-  const info=[byId('doc-title').textContent,chapterAt(i)?.label,activity?.title,'P'+(i+1)].filter(Boolean).join(' · ');
-  const text=sel?sel.text:bookPages[i].querySelector('.page-text').dataset.text;
-  const packet=[info,u.href,'',text].join('\n');
-  try{await navigator.clipboard.writeText(packet);showToast((sel?'选段':'本页')+'和定位链接已复制，粘贴到对话即可')}
-  catch{prompt('复制以下内容到对话',packet)}
-};
 function restoreReader(){
   const hash=new URLSearchParams(location.hash.slice(1));
   let old={};try{old=JSON.parse(localStorage.liltPlace||'{}')||{}}catch{}
@@ -1017,7 +995,6 @@ window.addEventListener('hashchange',restoreReader);
 function loadDoc(id) {
   if(location.hash&&new URLSearchParams(location.hash.slice(1)).has('file'))history.replaceState(null,'',location.pathname+location.search);
   byId('sidebar').classList.remove('open');byId('sidebar-overlay').classList.remove('open');
-  excerpt=null;
   currentDocId = id;
   const doc = DOCS.find(d => d.id === id);
   if (!doc) return;
