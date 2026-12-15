@@ -334,6 +334,59 @@ body:not(.player-on) #toast{bottom:24px}
   #notes-panel{width:100vw!important;right:-100vw}
   #notes-panel.open{right:0}
 }
+
+:root{--bg:#faf9f5;--surface:#fffefa;--border:#e4e5dc;--accent:#21675c;--accent-hover:#12493f;--accent-light:#e3efe8;--text:#253834;--muted:#67766e;--sidebar-w:244px;--reading:19px}
+body{height:100dvh}
+#sidebar{background:#f0f2eb}
+#sidebar-header{font:italic bold 29px Georgia;color:var(--accent);letter-spacing:-1px;padding:19px 20px}
+#sidebar-header small{font:600 11px system-ui;letter-spacing:2px;color:var(--muted)}
+#search-input{background:#fffefa;border-radius:9px}
+#toolbar{padding:12px 20px;gap:7px}
+#doc-title{font-size:14px;min-width:145px}
+.tb-btn{font-size:12px;padding:7px 11px;border-radius:8px;background:transparent}
+#btn-play,#btn-play:hover{background:var(--accent);border-color:var(--accent);color:white;font-weight:600}
+#discuss{color:var(--accent);background:var(--accent-light);border:none}
+#jump-bar{padding:7px 20px;gap:5px;background:var(--surface)}
+.jump-group{overflow-x:auto;max-width:100%;scrollbar-width:thin;padding-bottom:2px}
+.jump-group+.jump-group::before{display:none}
+.jump-btn{flex:none;background:transparent;border-color:transparent;border-radius:6px;max-width:210px;overflow:hidden;text-overflow:ellipsis}
+.jump-label{flex:none}
+#reading-tools{display:flex;align-items:center;gap:6px;padding:7px 20px;border-bottom:1px solid var(--border);overflow-x:auto;flex-shrink:0;scrollbar-width:none}
+#reading-tools>*{flex:none;white-space:nowrap}
+#position{font-size:12px;color:var(--muted);margin-right:auto}
+#reading-tools .tb-btn{padding:5px 9px}
+#doc-content{max-width:815px;padding:30px 36px 32vh;font:var(--reading)/1.85 Georgia,'Times New Roman','Songti SC',serif}
+.page-text,.page-text:hover,.page-text.speaking{padding:8px 0;border:none;background:transparent;box-shadow:none;white-space:normal}
+.page-text .speak-icon,.act-icon{display:none}
+.page-block{scroll-margin-top:12px;margin-bottom:34px}
+.page-label{font:600 10px system-ui;letter-spacing:2px;margin:10px 0}
+.activity-header{background:none;border:none;border-radius:0;padding:0;color:var(--accent);font:normal 29px/1.3 Georgia,serif;white-space:normal;margin:14px 0}
+.activity-header .act-title{white-space:normal}
+.sent{padding:2px 1px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.sent:hover{background:#e7efe8}
+.sent.speaking{background:#f9e6ac;box-shadow:none}
+.meta{font:13px/1.8 system-ui;color:var(--muted);display:block;scroll-margin-top:2px}
+#player-bar{background:var(--surface);gap:10px;padding:10px 18px}
+#ws-strip{bottom:56px;background:#eff5ed;border-color:#dce8de;color:var(--text);font:19px/1.6 Georgia;min-height:0}
+#ws-strip .ws-word.scan{background:#bedfcd;box-shadow:none}
+@media(max-width:620px){#reading-tools{flex-wrap:wrap;gap:4px}#position{font-size:11px}#reading-tools .tb-btn{padding:4px 6px;font-size:11px}#doc-title{font-size:12px}#toolbar .tb-btn{font-size:11px;padding:5px 6px}}
+#empty-state h2{font:normal 36px Georgia,serif;color:var(--accent)}
+#empty-state .big{font:600 11px system-ui;letter-spacing:3px;color:var(--muted)}
+#empty-state button{padding:12px 18px;background:var(--accent);color:white}
+#voice-progress{flex-shrink:0}
+@media(min-width:769px) and (max-width:1100px){#doc-title{flex-basis:100%}#toolbar{padding:9px 14px}#sidebar{min-width:208px;width:208px}}
+@media(max-width:768px){
+ #toolbar{padding:8px 10px 8px 48px;gap:5px}
+ #doc-title{max-width:none;flex-basis:100%;padding:4px 0}
+ .tb-btn{font-size:12px;padding:6px 8px}
+ #reading-tools,#jump-bar{padding:5px 10px}
+ #doc-content{padding:16px 20px 35vh;font-size:calc(var(--reading) - 1px)}
+ #player-bar{gap:5px;padding:8px}
+ #pb-label,#pb-counter{font-size:10px}
+ #ws-strip{bottom:46px;font-size:17px}
+ .activity-header{font-size:24px}
+ #empty-state{padding:18px}
+}
 </style>
 </head>
 <body>
@@ -342,9 +395,9 @@ body:not(.player-on) #toast{bottom:24px}
 <div id="sidebar-overlay"></div>
 
 <div id="sidebar">
-  <div id="sidebar-header"><span>📚</span> LILY 逐字稿</div>
+  <div id="sidebar-header">Lilt <small>LILY 逐字稿</small></div>
   <div id="search-box">
-    <input id="search-input" type="text" placeholder="搜索课件..." autocomplete="off">
+    <input id="search-input" type="text" placeholder="搜故事名、级别或单元" autocomplete="off">
   </div>
   <div id="nav"></div>
 </div>
@@ -352,20 +405,27 @@ body:not(.player-on) #toast{bottom:24px}
 <div id="main">
   <div id="toolbar">
     <div id="doc-title">请选择课件</div>
-    <button class="tb-btn" id="btn-find" title="在当前文档中查找 (Ctrl+F)">🔍 查找</button>
-    <button class="tb-btn" id="btn-copy" title="复制全文">📋 复制全文</button>
+    <button class="tb-btn" id="btn-find" title="在当前文档中查找 (Ctrl+F)">查找</button>
+    <button class="tb-btn" id="btn-copy" title="复制全文">复制全文</button>
     <select class="tb-btn" id="engine" aria-label="朗读引擎" title="Kokoro 美式女声 · 首次需联网下载模型"><option value="heart">Kokoro · 美音</option><option value="system">系统语音</option></select>
-    <button class="tb-btn" id="btn-play" title="朗读全文 (空格键暂停)">▶ 朗读全文</button>
-    <button class="tb-btn" id="btn-mark" title="标注模式：点击句子⭐标记重点">⭐ 标注</button>
+    <button class="tb-btn" id="btn-play" title="从当前阅读位置开始（空格暂停）">▶ 从这里读</button>
+    <button class="tb-btn" id="btn-mark" title="标注模式：点击句子⭐标记重点">☆ 标注</button>
   </div>
-  <div id="voice-progress" hidden style="padding:7px 16px;background:var(--surface);font-size:13px;color:var(--accent);border-bottom:1px solid var(--border)"><progress max="1" style="accent-color:var(--accent);width:min(28vw,220px);vertical-align:middle"></progress> <span role="status"></span> <button type="button" class="tb-btn" style="padding:3px 10px" id="use-system">立即用系统语音</button></div>
+    <div id="voice-progress" hidden style="padding:7px 16px;background:var(--surface);font-size:13px;color:var(--accent);border-bottom:1px solid var(--border)"><progress max="1" style="accent-color:var(--accent);width:min(28vw,220px);vertical-align:middle"></progress> <span role="status"></span> <button type="button" class="tb-btn" style="padding:3px 10px" id="use-system">立即用系统语音</button></div>
   <div id="jump-bar">
     <div class="jump-group" id="lesson-jump-group" style="display:none">
-      <span class="jump-label">📑 课时</span>
+      <span class="jump-label">课时</span>
     </div>
     <div class="jump-group" id="activity-jump-group" style="display:none">
-      <span class="jump-label">🎯 活动</span>
+      <span class="jump-label">活动</span>
     </div>
+  </div>
+  <div id="reading-tools" hidden style="display:none">
+    <span id="position"></span>
+    <select id="scope" class="tb-btn" aria-label="播放范围"><option value="lesson">到本课末</option><option value="page">到本页末</option><option value="one">只读一句</option><option value="all">全文从头</option></select>
+    <button class="tb-btn" id="prep">预备 5 句</button>
+    <button class="tb-btn" id="smaller" aria-label="缩小字号">A−</button><button class="tb-btn" id="larger" aria-label="放大字号">A+</button>
+    <button class="tb-btn" id="discuss" title="复制选中文字或当前页、课时和定位链接，不自动发送">复制给 Aether ↗</button>
   </div>
   <div id="find-bar">
     <input id="find-input" type="text" placeholder="在文档中查找...">
@@ -376,10 +436,10 @@ body:not(.player-on) #toast{bottom:24px}
   </div>
   <div id="content-area">
     <div id="empty-state">
-      <div class="big">📖</div>
-      <p>从左侧选择级别和单元，即可查看对应课件的逐字稿。</p>
-      <p style="font-size:12px;color:#aaa">点击任意句子可朗读；支持查找高亮、复制全文。</p>
-    </div>
+      <div class="big">LILT　/　READING ROOM</div>
+<h2>今天读哪一课？</h2>
+<p>从目录选课，点击英文句子开始听。<br>下次打开时，会回到上次阅读的地方。</p>
+<button class="tb-btn" id="pick">打开课件目录</button></div>
     <div id="doc-content" style="display:none"></div>
   </div>
 </div>
@@ -416,7 +476,7 @@ body:not(.player-on) #toast{bottom:24px}
     <div id="pb-label">—</div>
   </div>
   <span id="pb-counter">0 / 0</span>
-  <span style="font-size:11px;color:var(--muted);flex-shrink:0">读完自动续播</span>
+  <button class="tb-btn" id="repeat" aria-pressed="false">↻ 单句</button>
 </div>
 
 <script type="importmap">{"imports":{"@huggingface/transformers":"https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/transformers.min.js"}}</script>
@@ -479,7 +539,7 @@ function updatePlayerUI() {
   document.getElementById('pb-fill').style.width = pct + '%';
   document.getElementById('pb-counter').textContent = total > 0 ? `${cur} / ${total}` : '0 / 0';
   if (cur > 0 && cur <= ttsBlocks.length) {
-    const text = ttsBlocks[cur - 1].textContent || '';
+    const text = english(ttsBlocks[cur - 1]) || ttsBlocks[cur - 1].textContent || '';
     document.getElementById('pb-label').textContent = text.slice(0, 60) + (text.length > 60 ? '…' : '');
   } else {
     document.getElementById('pb-label').textContent = '—';
@@ -492,7 +552,8 @@ function highlightSentence(el) {
     el.classList.add('speaking');
     const pt = el.closest('.page-text');
     if (pt) pt.classList.add('speaking');
-    el.scrollIntoView({behavior:'smooth', block:'center'});
+    const r=el.getBoundingClientRect(),box=area.getBoundingClientRect();
+    if(r.top<box.top+5||r.bottom>box.bottom-140)el.scrollIntoView({behavior:'smooth',block:'center'});
   }
 }
 
@@ -719,8 +780,10 @@ async function speakBlock(el,onDone){
     source.start();
     startWordScan(line,clip.duration*1000);
     updatePlayerUI();
-    const next=english(ttsBlocks[ttsIdx]);
-    if(next&&/[a-z]/i.test(next))synth(next,ttsRate,id).catch(()=>{});
+    for(const item of ttsBlocks.slice(ttsIdx,ttsIdx+5)){
+      const next=english(item);
+      if(next&&/[a-z]/i.test(next))synth(next,ttsRate,id).catch(()=>{});
+    }
   }catch(err){
     if(id!==epoch)return;
     console.warn('Kokoro',err);
@@ -766,32 +829,22 @@ function speakFromIdx(startIdx) {
   function next() {
     if (!ttsActive) return;
     if (ttsIdx >= ttsBlocks.length) {
-      const didNav = navigateNextDoc();
-      if (didNav) {
-        pendingNav=setTimeout(() => {
-          ttsBlocks = Array.from(document.querySelectorAll('.sent'));
-          speakFromIdx(0);
-        }, 500);
-        return;
-      }
       ttsActive = false;
       highlightSentence(null);
       updatePlayerUI();
       hidePlayerBar();
-      showToast('全部朗读完毕 🎉');
+      showToast('本次朗读结束');
       return;
     }
     const el = ttsBlocks[ttsIdx];
     ttsIdx++;
-    ttsUtterance=null; speakBlock(el, next);
+    ttsUtterance=null; speakBlock(el,()=>{if(loopLine)ttsIdx--;next()});
   }
   next();
 }
 function pauseOrResume() {
   if (!ttsActive && !ttsPaused) {
-    ttsBlocks = Array.from(document.querySelectorAll('.sent'));
-    if (!ttsBlocks.length) { showToast('当前文档无内容'); return; }
-    speakFromIdx(0);
+    speakAll();
     return;
   }
   if(!ttsUtterance||source){
@@ -823,6 +876,7 @@ function pauseOrResume() {
   }
 }
 function stopSpeech() {
+  cancelPrep();loopLine=false;byId("repeat").textContent="↻ 单句";byId("repeat").setAttribute("aria-pressed","false");
   epoch++;clearTimeout(pendingNav);
   if(source){source.onended=null;source.stop();source.disconnect();source=null}
   hideMeter();
@@ -836,29 +890,134 @@ function stopSpeech() {
   updatePlayerUI();
   hidePlayerBar();
 }
-function speakSent(el) {
 
-  stopSpeech();
-  ttsBlocks = Array.from(document.querySelectorAll('.sent'));
-  const idx = ttsBlocks.indexOf(el);
-  speakFromIdx(idx >= 0 ? idx : 0);
+const byId=id=>document.getElementById(id), area=byId('content-area');
+let bookPages=[],chapters=[],loopLine=false,prepId=0,scrollTimer;
+function pageOf(el){return Number(el?.closest('.page-block')?.dataset.index||0)}
+function visiblePage(){
+  const y=area.getBoundingClientRect().top+12;
+  const i=bookPages.findIndex(b=>b.getBoundingClientRect().bottom>y);
+  return i<0?Math.max(0,bookPages.length-1):i;
 }
-function speakAll() {
-  ttsBlocks = Array.from(document.querySelectorAll('.sent'));
-  if (!ttsBlocks.length) { showToast('当前文档无内容'); return; }
+function chapterAt(i){return chapters.filter(c=>c.pageIdx<=i).pop()}
+function recordPosition(){
+  if(!bookPages.length)return;
+  const i=visiblePage(),lesson=chapterAt(i);
+  byId('position').textContent=(lesson?lesson.label+' · ':'')+'P '+(i+1)+' / '+bookPages.length;
+  document.querySelectorAll('#lesson-jump-group button').forEach(b=>b.classList.toggle('active',Number(b.dataset.page)===lesson?.pageIdx));
+  try{localStorage.liltPlace=JSON.stringify({id:currentDocId,page:i,top:area.scrollTop})}catch{}
+}
+area.addEventListener('scroll',()=>{clearTimeout(scrollTimer);scrollTimer=setTimeout(recordPosition,150)},{passive:true});
+window.addEventListener('pagehide',recordPosition);
+function readingRange(el){
+  const mode=byId('scope').value;
+  const i=el?pageOf(el):visiblePage();
+  const end=mode==='page'?i+1:bookPages.length;
+  const list=bookPages.slice(!el&&mode==='all'?0:i,end).flatMap(b=>Array.from(b.querySelectorAll('.sent')));
+  const y=area.getBoundingClientRect().top+3;
+  const start=el?list.indexOf(el):mode==='all'?0:list.findIndex(a=>a.getBoundingClientRect().bottom>y);
+  let portion=list.slice(Math.max(0,start));
+  if(mode==='lesson'){
+    const cutoff=portion.findIndex((a,j)=>j>0&&/^第[一二三四五六七八九十百千万]+课时/.test(a.textContent.trim()));
+    if(cutoff>0&&portion.slice(0,cutoff).some(x=>/[a-z]/i.test(english(x))))portion=portion.slice(0,cutoff);
+    else if(cutoff>0){
+      portion=portion.slice(cutoff);
+      const stop=portion.findIndex((a,j)=>j>0&&/^第[一二三四五六七八九十百千万]+课时/.test(a.textContent.trim()));
+      if(stop>0)portion=portion.slice(0,stop);
+    }
+  }
+  const lines=portion.filter(a=>engine.value==='system'||/[a-z]/i.test(english(a)));
+  return mode==='one'?lines.slice(0,1):lines;
+}
+function startReading(el){
+  if(!currentDocId){showToast('请先选择课件');return}
+  const range=readingRange(el);
   stopSpeech();
+  ttsBlocks=range;
+  if(!range.length){showToast('这里没有可朗读的内容');return}
   speakFromIdx(0);
 }
-function navigateNextDoc() {
-  const ids = DOCS.map(d => d.id);
-  const cur = ids.indexOf(currentDocId);
-  if (cur === -1 || cur + 1 >= ids.length) return false;
-  loadDoc(ids[cur + 1]);
-  return true;
+function speakSent(el){startReading(el)}
+function speakAll(){startReading(null)}
+function cancelPrep(){
+  prepId++;byId('prep').textContent='预备 5 句';byId('prep').dataset.busy='';
 }
-
+byId('prep').onclick=async()=>{
+  const btn=byId('prep');
+  if(btn.dataset.busy){stopSpeech();return}
+  if(engine.value==='system'){showToast('系统语音可以直接播放');return}
+  if(ttsActive||ttsPaused){showToast('朗读时会自动预备后面的句子');return}
+  const list=readingRange().slice(0,5);
+  if(!list.length)return showToast('这里没有可朗读的英文');
+  stopSpeech();
+  const id=epoch,token=prepId;
+  btn.dataset.busy='1';
+  try{
+    ctx??=new AudioContext();
+    for(let i=0;i<list.length;i++){
+      if(token!==prepId)return;
+      btn.textContent='取消预备 '+i+'/'+list.length;
+      await synth(english(list[i]),ttsRate,id);
+    }
+    if(token===prepId)showToast('已预备 '+list.length+' 句，随时可以听');
+  }catch{if(token===prepId)showToast('预备失败，请检查网络或使用系统语音')}
+  finally{if(token===prepId)cancelPrep()}
+};
+byId('scope').onchange=stopSpeech;
+byId('repeat').onclick=()=>{
+  loopLine=!loopLine;
+  byId('repeat').textContent=loopLine?'↻ 循环中':'↻ 单句';
+  byId('repeat').setAttribute('aria-pressed',String(loopLine));
+};
+let fontSize=19;
+try{fontSize=Number(localStorage.liltSize)||19}catch{}
+function resizeText(n){
+  fontSize=Math.min(28,Math.max(16,fontSize+n));document.documentElement.style.setProperty('--reading',fontSize+'px');
+  try{localStorage.liltSize=fontSize}catch{}
+}
+resizeText(0);
+byId('smaller').onclick=()=>resizeText(-1);
+byId('larger').onclick=()=>resizeText(1);
+byId('pick').onclick=()=>{
+  if(innerWidth<=768)byId('hamburger').click();
+  byId('search-input').focus();
+};
+let excerpt;
+document.addEventListener('selectionchange',()=>{
+  const sel=getSelection();
+  if(sel?.isCollapsed)return;
+  if(byId('doc-content').contains(sel.anchorNode)&&byId('doc-content').contains(sel.focusNode)){
+    excerpt={text:sel.toString().trim(),page:pageOf(sel.getRangeAt(0).startContainer.parentElement)};
+  }
+});
+byId('discuss').onpointerdown=e=>{if(getSelection()?.isCollapsed)excerpt=null;else e.preventDefault()};
+byId('discuss').onclick=async()=>{
+  const sel=!getSelection()?.isCollapsed&&excerpt?.text?excerpt:null;
+  const i=sel?sel.page:visiblePage(),doc=DOCS.find(d=>d.id===currentDocId);
+  const activity=(doc.activities||[]).filter(a=>a.page_idx<=i).pop();
+  const u=new URL(location.href);u.hash=new URLSearchParams({file:doc.file_id||doc.id,page:i+1});
+  const info=[byId('doc-title').textContent,chapterAt(i)?.label,activity?.title,'P'+(i+1)].filter(Boolean).join(' · ');
+  const text=sel?sel.text:bookPages[i].querySelector('.page-text').dataset.text;
+  const packet=[info,u.href,'',text].join('\n');
+  try{await navigator.clipboard.writeText(packet);showToast((sel?'选段':'本页')+'和定位链接已复制，粘贴到对话即可')}
+  catch{prompt('复制以下内容到对话',packet)}
+};
+function restoreReader(){
+  const hash=new URLSearchParams(location.hash.slice(1));
+  let old={};try{old=JSON.parse(localStorage.liltPlace||'{}')||{}}catch{}
+  const doc=DOCS.find(d=>hash.has('file')?(d.file_id||d.id)===hash.get('file'):d.id===old.id);
+  if(!doc)return;
+  loadDoc(doc.id);
+  if(hash.has('file'))bookPages[Number(hash.get('page'))-1]?.scrollIntoView({block:'start'});
+  else area.scrollTop=old.top||0;
+  recordPosition();
+}
+window.addEventListener('hashchange',restoreReader);
 /* ===== Load doc ===== */
 function loadDoc(id) {
+  if(location.hash&&new URLSearchParams(location.hash.slice(1)).has('file'))history.replaceState(null,'',location.pathname+location.search);
+  byId('sidebar').classList.remove('open');byId('sidebar-overlay').classList.remove('open');
+  excerpt=null;
   currentDocId = id;
   const doc = DOCS.find(d => d.id === id);
   if (!doc) return;
@@ -901,7 +1060,7 @@ function loadDoc(id) {
   /* Render pages */
   pages.forEach((text, i) => {
     const block = document.createElement('div');
-    block.className = 'page-block';
+    block.className = 'page-block';block.dataset.index=i;
 
     /* Activity headers for this page (insert BEFORE page-text) */
     const acts = actMap[i] || [];
@@ -928,6 +1087,8 @@ function loadDoc(id) {
   document.getElementById('empty-state').style.display = 'none';
   container.style.display = 'block';
 
+  bookPages=Array.from(container.children);chapters=lessonMarkers;
+  byId('reading-tools').hidden=false;byId('reading-tools').style.display='flex';
   /* Build jump bar */
   const jumpBar = document.getElementById('jump-bar');
   const lessonGroup = document.getElementById('lesson-jump-group');
@@ -944,13 +1105,15 @@ function loadDoc(id) {
     lessonMarkers.forEach(lm => {
       const btn = document.createElement('button');
       btn.className = 'jump-btn';
-      btn.textContent = lm.label;
+      btn.textContent = lm.label;btn.dataset.page=lm.pageIdx;
       btn.addEventListener('click', () => {
         document.querySelectorAll('.jump-btn.active').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        btn.classList.add('active');stopSpeech();
         const blocks = container.querySelectorAll('.page-block');
         if (blocks[lm.pageIdx]) {
-          blocks[lm.pageIdx].scrollIntoView({ behavior: 'smooth', block: 'start' });
+          const block=blocks[lm.pageIdx];
+          const cue=Array.from(block.querySelectorAll('.sent')).find(a=>a.textContent.trim().startsWith(lm.label));
+          (cue?.querySelector('.meta')||cue||block).scrollIntoView({ behavior:'smooth',block:'start' });
         }
       });
       lessonGroup.appendChild(btn);
@@ -965,11 +1128,11 @@ function loadDoc(id) {
     (doc.activities || []).forEach((a, i) => {
       const btn = document.createElement('button');
       btn.className = 'jump-btn';
-      btn.innerHTML = `${getActIcon(a.type)} ${a.letter}.${a.type}`;
+      btn.textContent = a.title || a.type;
       btn.title = `${a.letter}. ${a.type}: ${a.title}`;
       btn.addEventListener('click', () => {
         document.querySelectorAll('.jump-btn.active').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        btn.classList.add('active');stopSpeech();
         const target = document.getElementById('act-' + i);
         if (target) {
           target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -996,20 +1159,26 @@ function loadDoc(id) {
 
   document.getElementById('content-area').scrollTop = 0;
   clearFind();
+  recordPosition();
   setTimeout(refreshStarMarks, 100);
 }
 
 /* ===== Render page text (split into sentences) ===== */
+function displayText(s){
+  return s.split('\n').map(x=>/^(?:\d+|第.+课时.*|[A-Z]\.\s*(?:Story|Picture|Song|Game)\s*[:：].*|.{0,8}[\u4e00-\u9fff].*[（(]P\d+[）)])$/i.test(x.trim())?'<small class="meta">'+escapeHtml(x)+'</small>':escapeHtml(x)).join('\n');
+}
 function renderPageText(el, text) {
   const sentences = splitSentences(text);
   let html = '<span class="speak-icon">🔊</span>';
   sentences.forEach((s, i) => {
-    html += `<span class="sent" data-si="${i}">${escapeHtml(s)}</span>`;
+    html += `<span class="sent" data-si="${i}">${displayText(s)}</span> `;
   });
   el.innerHTML = html;
   el.dataset.text = text;
 }
 function splitSentences(text) {
+  const chunks=text.split(/(?=第[一二三四五六七八九十百千万]+课时)/);
+  if(chunks.length>1)return chunks.flatMap(chunk=>splitSentences(chunk));
   const re = /([.?!]+(?:\s+|$))/g;
   const parts = text.split(re);
   const sentences = [];
@@ -1035,6 +1204,7 @@ function copyAll() {
 
 /* ===== In-doc Find ===== */
 function showFindBar() {
+  stopSpeech();
   const bar = document.getElementById('find-bar');
   bar.style.display = 'flex';
   document.getElementById('find-input').focus();
@@ -1075,7 +1245,7 @@ function doFind(term) {
         total++;
       }
       sHtml += escapeHtml(s.slice(sLast));
-      html += `<span class="sent" data-si="${i}">${sHtml}</span>`;
+      html += `<span class="sent" data-si="${i}">${sHtml}</span> `;
     });
     el.innerHTML = html;
     searchResults.push(el);
@@ -1121,11 +1291,10 @@ document.getElementById('btn-mark').addEventListener('click', function() {
 
 document.getElementById('doc-content').addEventListener('click', (e) => {
   const sent = e.target.closest('.sent');
-  if (!sent) return;
+  if (!sent||!getSelection().isCollapsed) return;
   if (markMode) {
     toggleStar(sent);
   } else {
-    stopSpeech();
     speakSent(sent);
   }
 });
@@ -1251,12 +1420,14 @@ document.getElementById('find-next').addEventListener('click', findNext);
 document.getElementById('find-prev').addEventListener('click', findPrev);
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'f') { e.preventDefault(); showFindBar(); }
-  if (e.key === ' ' && e.target.tagName !== 'INPUT') { e.preventDefault(); pauseOrResume(); }
+  if (e.key === ' ' && !['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName) && (e.target.tagName!=='BUTTON'||e.target.id==='btn-play')) { e.preventDefault(); pauseOrResume(); }
 });
 document.getElementById('pb-play-pause').addEventListener('click', pauseOrResume);
 document.getElementById('pb-stop').addEventListener('click', stopSpeech);
 document.getElementById('pb-speed').addEventListener('change', e => {
+  const pos=Math.max(0,ttsIdx-1),playing=ttsActive;
   ttsRate = parseFloat(e.target.value);
+  if(playing){stopSpeech();speakFromIdx(pos)}else if(ttsPaused){stopSpeech();ttsPaused=true;ttsIdx=pos+1;showPlayerBar();updatePlayerUI()}
 });
 
 /* ===== Build nav ===== */
@@ -1299,7 +1470,7 @@ function buildNav(filter = '') {
       const lvText = level === 0 ? '预备级' : `${level}级`;
       const visibleDocs = udocs.filter(d => {
         if (!fl) return true;
-        return d.id.toLowerCase().includes(fl) ||
+        return (d.activities||[]).some(a=>a.title?.toLowerCase().includes(fl)) || d.id.toLowerCase().includes(fl) ||
           lvText.includes(fl) ||
           `level ${level}`.includes(fl) ||
           `unit ${unit}`.includes(fl) ||
@@ -1429,6 +1600,5 @@ function buildNav(filter = '') {
 
 /* ===== Init ===== */
 buildNav();
-</script>
-</body>
-</html>
+restoreReader();
+</script></body></html>
