@@ -1,0 +1,7 @@
+Kokoro-82M v1.0 by hexgrad (Apache-2.0), https://huggingface.co/hexgrad/Kokoro-82M
+Quantized ONNX and af_heart voice from https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0
+Model gzip-compressed and split into sixteen parts. Voice extracted as Float32. Vocabulary from kokoro-onnx.
+Phonemizer 1.2.1, Apache-2.0, https://github.com/xenova/phonemizer.js
+ONNX Runtime Web 1.22.0, Microsoft, MIT https://github.com/microsoft/onnxruntime
+
+Lilt bundles the quantized model unchanged after gzip compression. The WASM binary is split into three transport files. Reader worker adapted from the Nova Studio implementation.
