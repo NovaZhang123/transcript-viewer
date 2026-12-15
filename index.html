@@ -410,7 +410,7 @@ body{height:100dvh}
     <div id="doc-title">请选择课件</div>
     <button class="tb-btn" id="btn-find" title="在当前文档中查找 (Ctrl+F)">查找</button>
     <button class="tb-btn" id="btn-copy" title="复制全文">复制全文</button>
-    <span style="font-size:12px;color:var(--muted)">Kokoro · 美音</span>
+    <select id="compute" class="tb-btn" style="max-width:128px" aria-label="Kokoro 加速方式" title="GPU 模式首次需另下载约 330 MB 模型，速度取决于设备"><option value="cpu">Kokoro · 轻量</option><option value="gpu">GPU 加速（首次约 330 MB）</option></select>
     <button class="tb-btn" id="btn-play" title="从当前阅读位置开始（空格暂停）">▶ 从这里读</button>
     <button class="tb-btn" id="btn-mark" title="标注模式：点击句子⭐标记重点">☆ 标注</button>
   </div>
@@ -646,7 +646,7 @@ function updateScanStripWord(wi) {
 
 /* ===== Speak a sentence ===== */
 let epoch=0, ctx, source, model, pendingNav, queue=Promise.resolve();
-const workerText="let model;self.onmessage=async({data:{line,rate}})=>{try{\n    if(!model){\r\n      self.postMessage({stage:'加载语音组件'});\n      const {KokoroTTS}=await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');\r\n      model=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm',progress_callback:p=>{\n        if(!/onnx$/i.test(p.file||''))return;\n        if(p.status==='progress')self.postMessage({stage:'下载模型',loaded:p.loaded,total:p.total});\n        if(p.status==='done')self.postMessage({stage:'初始化模型'});\n      }});\r\n    }\r\n    \r\n    const parts=line.replace(/’/g,\"'\").match(/.{1,180}(?:\\s+|$)|.{1,180}/gs)||[];\r\n    const waves=[];\r\n    for(const part of parts){\r\n      \r\n      self.postMessage({stage:'合成语音',part:waves.length+1,count:parts.length});\n      const wave=await model.generate(part.trim(),{voice:'af_heart',speed:rate});\r\n      if(!wave.audio?.length||!wave.audio.some(v=>Math.abs(v)>.001))throw Error('Empty audio');\r\n      waves.push(wave.audio.slice());\r\n    }\r\n\nself.postMessage({waves},waves.map(x=>x.buffer))\n}catch(e){self.postMessage({error:String(e)})}}";
+const workerText="let model;self.onmessage=async({data:{line,rate,gpu}})=>{try{\n    if(!model){\r\n      self.postMessage({stage:'加载语音组件'});\n      const {KokoroTTS}=await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');\r\n      model=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:gpu?'fp32':'q8',device:gpu?'webgpu':'wasm',progress_callback:p=>{\n        if(!/onnx$/i.test(p.file||''))return;\n        if(p.status==='progress')self.postMessage({stage:'下载模型',loaded:p.loaded,total:p.total});\n        if(p.status==='done')self.postMessage({stage:'初始化模型'});\n      }});\r\n    }\r\n    \r\n    const parts=line.replace(/’/g,\"'\").match(/.{1,180}(?:\\s+|$)|.{1,180}/gs)||[];\r\n    const waves=[];\r\n    for(const part of parts){\r\n      \r\n      self.postMessage({stage:gpu?'GPU 合成语音':'合成语音',part:waves.length+1,count:parts.length});\n      const wave=await model.generate(part.trim(),{voice:'af_heart',speed:rate});\r\n      if(!wave.audio?.length||!wave.audio.some(v=>Math.abs(v)>.001))throw Error('Empty audio');\r\n      waves.push(wave.audio.slice());\r\n    }\r\n\nself.postMessage({waves},waves.map(x=>x.buffer))\n}catch(e){self.postMessage({error:String(e)})}}";
 
 const panel=document.getElementById('voice-progress'),meter=panel.querySelector('progress'),label=panel.querySelector('span');
 let clock,waitingKey,activeKey,lastStage;
@@ -682,7 +682,7 @@ function reportStage(p){
   tick();clock=setInterval(tick,1000);
 }
 function english(el){
-  return (el?.textContent||'').replace(/(第[一二三四五六七八九十百千万]+课时[^\n]*\n)[A-Z]\.\s*$/i,'$1').replace(/^\s*(?:Story|Picture|Song|Game)\s*[:：][^\n]*(?:\n|$)/i,'').split(/\r?\n/).filter(x=>!(/^\s*(?:\d+|[A-Z]\s*\.\s*(?:Story|Picture|Song|Game)\s*[:：].*|.*[\u4e00-\u9fff].*[（(]P\d+[）)])\s*$/i.test(x)))
+  return (el?.textContent||'').replace(/[\uE000-\uF8FF]/g,' ').replace(/(第[一二三四五六七八九十百千万]+课时[^\n]*\n)[A-Z]\.\s*$/i,'$1').replace(/^\s*(?:Story|Picture|Song|Game)\s*[:：][^\n]*(?:\n|$)/i,'').split(/\r?\n/).filter(x=>!(/^\s*(?:\d+|[A-Z]\s*\.\s*(?:Story|Picture|Song|Game)\s*[:：].*|.*[\u4e00-\u9fff].*[（(]P\d+[）)])\s*$/i.test(x)))
     .join(' ').replace(/[\u4e00-\u9fff（）【】：]+/g,' ').replace(/(?:^|\s)P\s*\d+\s*[.．]?\s*(?:\d+\.\s*)?/gi,' ').replace(/^\s*[\d.]+\s+/,'').replace(/\s*’\s*/g,"'").replace(/\s+/g,' ').trim();
 }
 async function stored(key){
@@ -701,7 +701,7 @@ async function stored(key){
       try{
         await cache.put(url,new Response(clip.getChannelData(0).slice().buffer));
         const keys=await cache.keys();
-        for(const old of keys.slice(0,Math.max(0,keys.length-80)))await cache.delete(old);
+        for(const old of keys.slice(0,Math.max(0,keys.length-240)))await cache.delete(old);
       }catch{}
     }};
   }catch{return {}}
@@ -720,22 +720,46 @@ function voiceReason(err){
 }
 function rememberClip(key,clip){
   clips.delete(key);clips.set(key,clip);
-  if(clips.size>24)clips.delete(clips.keys().next().value);
+  if(clips.size>40)clips.delete(clips.keys().next().value);
   return clip;
 }
+const compute=document.getElementById('compute');
+let gpuLoaded=false,abortWorker=null;
+compute.value='cpu';
+try{if(localStorage.liltCompute==='gpu'&&navigator.gpu)compute.value='gpu'}catch{}
+function saveCompute(){try{localStorage.liltCompute=compute.value}catch{}}
+compute.onchange=async()=>{
+  if(compute.value==='gpu'){
+    let adapter;
+    try{adapter=await navigator.gpu?.requestAdapter()}catch{}
+    if(compute.value!=='gpu')return;
+    if(!adapter){compute.value='cpu';saveCompute();showToast('此浏览器无法使用 WebGPU，继续使用轻量版');return}
+  }
+  const resume=ttsActive,pos=Math.max(0,ttsIdx-1);
+  stopSpeech();saveCompute();
+  if(abortWorker)abortWorker();
+  if(resume)speakFromIdx(pos);
+  else showToast('下次合成时使用所选模式');
+};
 async function synth(line,rate,id){
   const key=rate+' '+line;
   if(clips.has(key))return rememberClip(key,clips.get(key));
   if(inFlight.has(id+' '+key))return inFlight.get(id+' '+key);
+  const saved=await stored(key);
+  if(id!==epoch)return;
+  if(saved.clip)return rememberClip(key,saved.clip);
+  if(inFlight.has(id+' '+key))return inFlight.get(id+' '+key);
   const job=queue.then(async()=>{
     if(id!==epoch)return;
     if(clips.has(key))return rememberClip(key,clips.get(key));
-    const disk=await stored(key);
+    const disk=saved;
     if(id!==epoch)return;
-    if(disk.clip)return rememberClip(key,disk.clip);
+
     activeKey=key;lastStage={stage:model?'准备合成':'启动 Kokoro'};
     if(waitingKey===key)reportStage(lastStage);
-    const waves=await new Promise((resolve,reject)=>{
+    const generate=gpu=>new Promise((resolve,reject)=>{
+      if(model&&gpuLoaded!==gpu){model.terminate();model=null}
+      gpuLoaded=gpu;
       if(!model){
         const url=URL.createObjectURL(new Blob([workerText],{type:'text/javascript'}));
         model=new Worker(url,{type:'module'});
@@ -756,8 +780,18 @@ async function synth(line,rate,id){
         clearTimeout(timer);
         if(data.error)fail(Error(data.error));else resolve(data.waves);
       };
-      w.postMessage({line,rate});
+      abortWorker=()=>fail(Error('cancelled'));
+      try{w.postMessage({line,rate,gpu})}catch(e){fail(e)}
     });
+    let waves;
+    const gpu=compute.value==='gpu';
+    try{waves=await generate(gpu)}
+    catch(err){
+      if(!gpu||id!==epoch)throw err;
+      compute.value='cpu';saveCompute();
+      showToast('GPU 运行失败，改用 Kokoro 轻量版重试');
+      waves=await generate(false);
+    }
     if(id!==epoch)return;
     const clip=ctx.createBuffer(1,waves.reduce((n,w)=>n+w.length,0),24000);
     let offset=0;
@@ -769,7 +803,7 @@ async function synth(line,rate,id){
     return clip;
   });
   inFlight.set(id+' '+key,job);
-  queue=job.catch(()=>{}).finally(()=>{inFlight.delete(id+' '+key);activeKey=null;lastStage=null});
+  queue=job.catch(()=>{}).finally(()=>{inFlight.delete(id+' '+key);activeKey=null;lastStage=null;abortWorker=null});
   return job;
 }
 async function primeAudio(lines,rate,id,ready){
@@ -1173,13 +1207,21 @@ function renderPageText(el, text) {
 function splitSentences(text) {
   const chunks=text.split(/(?=第[一二三四五六七八九十百千万]+课时)/);
   if(chunks.length>1)return chunks.flatMap(chunk=>splitSentences(chunk));
-  const re = /([.?!]+(?:\s+|$))/g;
+  const re = /((?<!\bMr)(?<!\bMrs)(?<!\bDr)(?<!\bMs)[.?!]+[”"’]*(?:\s+|$))/g;
   const parts = text.split(re);
   const sentences = [];
   for (let i = 0; i < parts.length; i += 2) {
     let s = parts[i];
     if (i + 1 < parts.length) s += parts[i + 1];
     s = s.trim();
+    while(s.length>116){
+      const head=s.slice(0,111);
+      const stops=Array.from(head.matchAll(/[,;:，—]\s+|\s+(?=(?:and|but|because|while|which|when|so|that)\s)/gi));
+      const cut=stops.filter(m=>m.index>=42).pop();
+      const at=cut?cut.index+cut[0].length:head.lastIndexOf(' ');
+      if(at<30)break;
+      sentences.push(s.slice(0,at).trim());s=s.slice(at).trim();
+    }
     if (s) sentences.push(s);
   }
   if (sentences.length === 0 && text.trim()) sentences.push(text.trim());
@@ -1293,10 +1335,13 @@ document.getElementById('doc-content').addEventListener('click', (e) => {
   }
 });
 
+function sameMark(key,text){
+  return key===text||(key.length===80&&text.length>=42&&key.startsWith(text))||(key.length>=28&&/[”’"]$/.test(text)&&key.startsWith(text));
+}
 function toggleStar(sentEl) {
   const text = sentEl.textContent.trim();
   const sentKey = text.slice(0, 80);
-  const starIdx = stars.findIndex(s => s.sent === sentKey);
+  const starIdx = stars.findIndex(s => sameMark(s.sent,sentKey));
   if (starIdx >= 0) {
     stars.splice(starIdx, 1);
     sentEl.classList.remove('starred');
@@ -1316,7 +1361,7 @@ function refreshStarMarks() {
   document.querySelectorAll('.sent.starred').forEach(s => s.classList.remove('starred'));
   document.querySelectorAll('.sent').forEach(s => {
     const t = s.textContent.trim().slice(0, 80);
-    if (stars.some(n => n.sent === t)) s.classList.add('starred');
+    if (stars.some(n => sameMark(n.sent,t))) s.classList.add('starred');
   });
 }
 function deleteStar(id) {
@@ -1359,7 +1404,7 @@ function gotoStarSentence(sentText) {
   document.getElementById('notes-panel').classList.remove('open');
   const sents = document.querySelectorAll('.sent');
   for (const s of sents) {
-    if (s.textContent.trim().slice(0, 80) === sentText) {
+    if (sameMark(sentText,s.textContent.trim().slice(0, 80))) {
       s.scrollIntoView({ behavior: 'smooth', block: 'center' });
       s.style.outline = '3px solid var(--star)';
       setTimeout(() => { s.style.outline = ''; }, 2500);
