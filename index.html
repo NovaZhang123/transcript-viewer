@@ -358,6 +358,7 @@ body:not(.player-on) #toast{bottom:24px}
     <button class="tb-btn" id="btn-play" title="朗读全文 (空格键暂停)">▶ 朗读全文</button>
     <button class="tb-btn" id="btn-mark" title="标注模式：点击句子⭐标记重点">⭐ 标注</button>
   </div>
+  <div id="voice-progress" hidden style="padding:7px 16px;background:var(--surface);font-size:13px;color:var(--accent);border-bottom:1px solid var(--border)"><progress max="1" style="accent-color:var(--accent);width:min(28vw,220px);vertical-align:middle"></progress> <span role="status"></span> <button type="button" class="tb-btn" style="padding:3px 10px" id="use-system">立即用系统语音</button></div>
   <div id="jump-bar">
     <div class="jump-group" id="lesson-jump-group" style="display:none">
       <span class="jump-label">📑 课时</span>
@@ -584,18 +585,79 @@ function updateScanStripWord(wi) {
 /* ===== Speak a sentence ===== */
 const engine=document.getElementById('engine');
 let epoch=0, ctx, source, model, failed=false, pendingNav, queue=Promise.resolve();
-const workerText="let model;self.onmessage=async({data:{line,rate}})=>{try{\n    if(!model){\r\n      const {KokoroTTS}=await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');\r\n      model=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm'});\r\n    }\r\n    \r\n    const parts=line.replace(/’/g,\"'\").match(/.{1,180}(?:\\s+|$)|.{1,180}/gs)||[];\r\n    const waves=[];\r\n    for(const part of parts){\r\n      \r\n      const wave=await model.generate(part.trim(),{voice:'af_heart',speed:rate});\r\n      if(!wave.audio?.length||!wave.audio.some(v=>Math.abs(v)>.001))throw Error('Empty audio');\r\n      waves.push(wave.audio.slice());\r\n    }\r\n\nself.postMessage({waves},waves.map(x=>x.buffer))\n}catch(e){self.postMessage({error:String(e)})}}";
-const clips=new Map();
+const workerText="let model;self.onmessage=async({data:{line,rate}})=>{try{\n    if(!model){\r\n      self.postMessage({stage:'加载语音组件'});\n      const {KokoroTTS}=await import('https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js');\r\n      model=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm',progress_callback:p=>{\n        if(!/onnx$/i.test(p.file||''))return;\n        if(p.status==='progress')self.postMessage({stage:'下载模型',loaded:p.loaded,total:p.total});\n        if(p.status==='done')self.postMessage({stage:'初始化模型'});\n      }});\r\n    }\r\n    \r\n    const parts=line.replace(/’/g,\"'\").match(/.{1,180}(?:\\s+|$)|.{1,180}/gs)||[];\r\n    const waves=[];\r\n    for(const part of parts){\r\n      \r\n      self.postMessage({stage:'合成语音',part:waves.length+1,count:parts.length});\n      const wave=await model.generate(part.trim(),{voice:'af_heart',speed:rate});\r\n      if(!wave.audio?.length||!wave.audio.some(v=>Math.abs(v)>.001))throw Error('Empty audio');\r\n      waves.push(wave.audio.slice());\r\n    }\r\n\nself.postMessage({waves},waves.map(x=>x.buffer))\n}catch(e){self.postMessage({error:String(e)})}}";
+
+const panel=document.getElementById('voice-progress'),meter=panel.querySelector('progress'),label=panel.querySelector('span');
+let clock,waitingKey,activeKey,lastStage;
+function hideMeter(){
+  clearInterval(clock);panel.hidden=true;waitingKey=null;
+}
+function reportStage(p){
+  const start=Date.now();
+  clearInterval(clock);
+  panel.hidden=false;
+  let text=p.stage;
+  meter.removeAttribute('value');
+  if(p.total>0&&p.loaded>=0){
+    meter.value=Math.min(1,p.loaded/p.total);
+    text+=' '+Math.floor(meter.value*100)+'% · '+(p.loaded/1048576).toFixed(1)+' / '+(p.total/1048576).toFixed(1)+' MB';
+  }else if(p.count>1){
+    meter.value=(p.part-1)/p.count;
+    text+=' '+p.part+' / '+p.count;
+  }
+  function tick(){
+    const secs=Math.floor((Date.now()-start)/1000);
+    label.textContent=text+(secs?' · '+secs+' 秒':'');
+  }
+  tick();clock=setInterval(tick,1000);
+}
+function english(el){
+  return (el?.textContent||'').split(/\r?\n/).filter(x=>!(/^\s*(?:\d+|[A-Z]\s*\.\s*(?:Story|Picture|Song|Game)\s*[:：].*|.*[\u4e00-\u9fff].*[（(]P\d+[）)])\s*$/i.test(x)))
+    .join(' ').replace(/[\u4e00-\u9fff（）【】：]+/g,' ').replace(/(?:^|\s)P\s*\d+\s*[.．]?\s*(?:\d+\.\s*)?/gi,' ').replace(/^\s*[\d.]+\s+/,'').replace(/\s*’\s*/g,"'").replace(/\s+/g,' ').trim();
+}
+async function stored(key){
+  try{
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));
+    const url=new URL('./voice-cache/'+Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join(''),location.href).href;
+    const cache=await caches.open('heart-q8-v1');
+    const response=await cache.match(url);
+    if(response){
+      const samples=new Float32Array(await response.arrayBuffer());
+      const clip=ctx.createBuffer(1,samples.length,24000);
+      clip.copyToChannel(samples,0);
+      return {clip};
+    }
+    return {save:async clip=>{
+      try{
+        await cache.put(url,new Response(clip.getChannelData(0).slice().buffer));
+        const keys=await cache.keys();
+        for(const old of keys.slice(0,Math.max(0,keys.length-80)))await cache.delete(old);
+      }catch{}
+    }};
+  }catch{return {}}
+}
+const inFlight=new Map(),clips=new Map();
 try{if(localStorage.viewerVoice==='system')engine.value='system'}catch{}
 engine.onchange=()=>{
   stopSpeech(); failed=false;
   try{localStorage.viewerVoice=engine.value}catch{}
 };
+document.getElementById('use-system').onclick=()=>{
+  const pos=Math.max(0,ttsIdx-1);
+  stopSpeech();engine.value='system';speakFromIdx(pos);
+};
 function synth(line,rate,id){
   const key=rate+' '+line;
   if(clips.has(key))return clips.get(key);
+  if(inFlight.has(id+' '+key))return inFlight.get(id+' '+key);
   const job=queue.then(async()=>{
     if(id!==epoch)return;
+    if(clips.has(key))return clips.get(key);
+    const disk=await stored(key);
+    if(id!==epoch)return;
+    if(disk.clip)return disk.clip;
+    activeKey=key;lastStage={stage:model?'准备合成':'启动 Kokoro'};
+    if(waitingKey===key)reportStage(lastStage);
     const waves=await new Promise((resolve,reject)=>{
       if(!model){
         const url=URL.createObjectURL(new Blob([workerText],{type:'text/javascript'}));
@@ -607,6 +669,11 @@ function synth(line,rate,id){
       function fail(err){clearTimeout(timer);w.terminate();model=null;reject(err)}
       w.onerror=e=>fail(Error(e.message));
       w.onmessage=({data})=>{
+        if(data.stage){
+          lastStage=data;
+          if(waitingKey===key)reportStage(data);
+          return;
+        }
         clearTimeout(timer);
         if(data.error)fail(Error(data.error));else resolve(data.waves);
       };
@@ -617,27 +684,31 @@ function synth(line,rate,id){
     let offset=0;
     for(const w of waves){clip.copyToChannel(w,0,offset);offset+=w.length}
     if(id===epoch){
+      disk.save?.(clip);
       clips.set(key,clip);
       if(clips.size>24)clips.delete(clips.keys().next().value);
     }
     return clip;
   });
-  queue=job.catch(()=>{});
+  inFlight.set(id+' '+key,job);
+  queue=job.catch(()=>{}).finally(()=>{inFlight.delete(id+' '+key);activeKey=null;lastStage=null});
   return job;
 }
 async function speakBlock(el,onDone){
-  const id=epoch,line=el.textContent.trim();
-  if(engine.value==='system'||failed||!/[a-z]/i.test(line))return systemBlock(el,onDone);
+  const id=epoch,line=english(el);
+  if(engine.value==='system'||failed)return systemBlock(el,onDone);
+  if(!/[a-z]/i.test(line)){queueMicrotask(()=>{if(id===epoch)onDone()});return}
   let timer;
   try{
     ctx??=new AudioContext();
     const ready=ctx.resume();
-    engine.options[0].textContent=model?'合成中…':'加载 Kokoro…';
-    highlightSentence(el);
+    waitingKey=ttsRate+' '+line;
+    reportStage(activeKey===waitingKey&&lastStage?lastStage:{stage:activeKey?'等待上一段合成完成':'检查本机缓存'});
+    highlightSentence(el);updatePlayerUI();
     const [clip]=await Promise.race([Promise.all([synth(line,ttsRate,id),ready]),
       new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('Timeout')),90000))]);
     if(id!==epoch)return;
-    engine.options[0].textContent='Kokoro · 美音';
+    hideMeter();
     source=ctx.createBufferSource();
     source.buffer=clip;
     source.onended=()=>{
@@ -647,13 +718,13 @@ async function speakBlock(el,onDone){
     source.start();
     startWordScan(line,clip.duration*1000);
     updatePlayerUI();
-    const next=ttsBlocks[ttsIdx]?.textContent.trim();
+    const next=english(ttsBlocks[ttsIdx]);
     if(next&&/[a-z]/i.test(next))synth(next,ttsRate,id).catch(()=>{});
   }catch(err){
     if(id!==epoch)return;
     console.warn('Kokoro',err);
     failed=true;engine.value='system';
-    engine.options[0].textContent='Kokoro · 美音';
+    hideMeter();
     showToast('Kokoro 暂不可用，已切换系统语音');
     systemBlock(el,onDone);
   }finally{clearTimeout(timer)}
@@ -725,7 +796,7 @@ function pauseOrResume() {
   if(!ttsUtterance||source){
     const pos=Math.max(0,ttsIdx-1);
     if(ttsPaused){ttsPaused=false;ttsActive=true;if(source){ctx.resume();resumeWordScan()}else speakFromIdx(pos)}
-    else{ttsPaused=true;ttsActive=false;if(source){ctx.suspend();pauseWordScan()}else{epoch++;engine.options[0].textContent='Kokoro · 美音'}}
+    else{ttsPaused=true;ttsActive=false;if(source){ctx.suspend();pauseWordScan()}else{epoch++;hideMeter()}}
     updatePlayerUI();return;
   }
   if (ttsPaused) {
@@ -753,7 +824,7 @@ function pauseOrResume() {
 function stopSpeech() {
   epoch++;clearTimeout(pendingNav);
   if(source){source.onended=null;source.stop();source=null}
-  engine.options[0].textContent='Kokoro · 美音';
+  hideMeter();
   ttsUtterance=null;
   ttsActive = false;
   ttsPaused = false;
