@@ -673,7 +673,7 @@ function reportStage(p){
   tick();clock=setInterval(tick,1000);
 }
 function english(el){
-  return (el?.textContent||'').split(/\r?\n/).filter(x=>!(/^\s*(?:\d+|[A-Z]\s*\.\s*(?:Story|Picture|Song|Game)\s*[:：].*|.*[\u4e00-\u9fff].*[（(]P\d+[）)])\s*$/i.test(x)))
+  return (el?.textContent||'').replace(/(第[一二三四五六七八九十百千万]+课时[^\n]*\n)[A-Z]\.\s*$/i,'$1').replace(/^\s*(?:Story|Picture|Song|Game)\s*[:：][^\n]*(?:\n|$)/i,'').split(/\r?\n/).filter(x=>!(/^\s*(?:\d+|[A-Z]\s*\.\s*(?:Story|Picture|Song|Game)\s*[:：].*|.*[\u4e00-\u9fff].*[（(]P\d+[）)])\s*$/i.test(x)))
     .join(' ').replace(/[\u4e00-\u9fff（）【】：]+/g,' ').replace(/(?:^|\s)P\s*\d+\s*[.．]?\s*(?:\d+\.\s*)?/gi,' ').replace(/^\s*[\d.]+\s+/,'').replace(/\s*’\s*/g,"'").replace(/\s+/g,' ').trim();
 }
 async function stored(key){
