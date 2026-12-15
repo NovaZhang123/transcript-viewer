@@ -410,7 +410,7 @@ body{height:100dvh}
     <div id="doc-title">请选择课件</div>
     <button class="tb-btn" id="btn-find" title="在当前文档中查找 (Ctrl+F)">查找</button>
     <button class="tb-btn" id="btn-copy" title="复制全文">复制全文</button>
-    <select id="compute" class="tb-btn" style="max-width:128px" aria-label="Kokoro 加速方式" title="GPU 模式首次需另下载约 330 MB 模型，速度取决于设备"><option value="cpu">Kokoro · 轻量</option><option value="gpu">GPU 加速（首次约 330 MB）</option></select>
+    <select id="compute" class="tb-btn" style="max-width:128px" aria-label="Kokoro 加速方式" title="GPU 模式首次需另下载约 330 MB 模型，速度取决于设备"><option value="cpu">Kokoro · 轻量</option><option value="gpu">GPU 试用（首次约 330 MB）</option></select>
     <button class="tb-btn" id="btn-play" title="从当前阅读位置开始（空格暂停）">▶ 从这里读</button>
     <button class="tb-btn" id="btn-mark" title="标注模式：点击句子⭐标记重点">☆ 标注</button>
   </div>
@@ -724,10 +724,19 @@ function rememberClip(key,clip){
   return clip;
 }
 const compute=document.getElementById('compute');
-let gpuLoaded=false,abortWorker=null;
+let gpuLoaded=false,abortWorker=null,lookahead=0;
+function cancelWork(){
+  epoch++;lookahead++;
+  if(abortWorker)abortWorker();
+}
+async function quickCache(key){
+  let timer;
+  try{return await Promise.race([stored(key),new Promise(resolve=>{timer=setTimeout(()=>resolve({}),1500)})])}
+  finally{clearTimeout(timer)}
+}
 compute.value='cpu';
-try{if(localStorage.liltCompute==='gpu'&&navigator.gpu)compute.value='gpu'}catch{}
-function saveCompute(){try{localStorage.liltCompute=compute.value}catch{}}
+try{if(localStorage.liltComputeV2==='gpu'&&navigator.gpu)compute.value='gpu'}catch{}
+function saveCompute(){try{localStorage.liltComputeV2=compute.value}catch{}}
 compute.onchange=async()=>{
   if(compute.value==='gpu'){
     let adapter;
@@ -737,7 +746,6 @@ compute.onchange=async()=>{
   }
   const resume=ttsActive,pos=Math.max(0,ttsIdx-1);
   stopSpeech();saveCompute();
-  if(abortWorker)abortWorker();
   if(resume)speakFromIdx(pos);
   else showToast('下次合成时使用所选模式');
 };
@@ -745,7 +753,7 @@ async function synth(line,rate,id){
   const key=rate+' '+line;
   if(clips.has(key))return rememberClip(key,clips.get(key));
   if(inFlight.has(id+' '+key))return inFlight.get(id+' '+key);
-  const saved=await stored(key);
+  const saved=await quickCache(key);
   if(id!==epoch)return;
   if(saved.clip)return rememberClip(key,saved.clip);
   if(inFlight.has(id+' '+key))return inFlight.get(id+' '+key);
@@ -766,19 +774,28 @@ async function synth(line,rate,id){
         URL.revokeObjectURL(url);
       }
       const w=model;
-      let timer;
-      function watchdog(){clearTimeout(timer);timer=setTimeout(()=>fail(Error('Worker timeout')),120000)}
+      let timer,settled=false;
+      function watchdog(stage=''){
+        clearTimeout(timer);
+        const limit=gpu?(stage.includes('合成语音')?15000:30000):120000;
+        timer=setTimeout(()=>fail(Error('Worker timeout')),limit);
+      }
       watchdog();
-      function fail(err){clearTimeout(timer);w.terminate();model=null;reject(err)}
+      function fail(err){
+        if(settled)return;
+        settled=true;clearTimeout(timer);abortWorker=null;
+        w.onerror=w.onmessage=null;w.terminate();if(model===w)model=null;reject(err);
+      }
       w.onerror=e=>fail(Error(e.message));
       w.onmessage=({data})=>{
         if(data.stage){
-          watchdog();lastStage=data;
+          watchdog(data.stage);lastStage=data;
           if(waitingKey===key)reportStage(data);
           return;
         }
         clearTimeout(timer);
-        if(data.error)fail(Error(data.error));else resolve(data.waves);
+        if(data.error)fail(Error(data.error));
+        else{settled=true;abortWorker=null;resolve(data.waves)}
       };
       abortWorker=()=>fail(Error('cancelled'));
       try{w.postMessage({line,rate,gpu})}catch(e){fail(e)}
@@ -787,9 +804,11 @@ async function synth(line,rate,id){
     const gpu=compute.value==='gpu';
     try{waves=await generate(gpu)}
     catch(err){
-      if(!gpu||id!==epoch)throw err;
+      if(!gpu||id!==epoch||err.message==='cancelled')throw err;
       compute.value='cpu';saveCompute();
-      showToast('GPU 运行失败，改用 Kokoro 轻量版重试');
+      lastStage={stage:'GPU 未响应，切换 Kokoro 轻量版'};
+      if(waitingKey)reportStage(lastStage);
+      showToast('GPU 不可用，已切换 Kokoro 轻量版');
       waves=await generate(false);
     }
     if(id!==epoch)return;
@@ -816,7 +835,13 @@ async function primeAudio(lines,rate,id,ready){
     if(id!==epoch)return;
     waitingKey=rate+' '+line;
     if(!clips.has(waitingKey)){
-      reportStage(activeKey===waitingKey&&lastStage?lastStage:{stage:activeKey?'等待合成':'检查本机缓存'});
+      if(activeKey&&activeKey!==waitingKey&&abortWorker){
+        const old=abortWorker;
+        setTimeout(()=>{
+          if(epoch===id&&waitingKey===rate+' '+line&&old===abortWorker&&activeKey!==waitingKey)old();
+        },1500);
+      }
+      reportStage(activeKey===waitingKey&&lastStage?lastStage:{stage:activeKey?'优先准备当前句':'检查本机缓存'});
     }
     try{
       const audio=synth(line,rate,id);
@@ -839,15 +864,15 @@ async function primeAudio(lines,rate,id,ready){
   }
   return first;
 }
-async function prefetch(items,rate,id){
+async function prefetch(items,rate,id,turn){
   for(const item of items){
-    if(id!==epoch||loopLine)return;
+    if(id!==epoch||turn!==lookahead||loopLine)return;
     const line=english(item);
     if(/[a-z]/i.test(line))await synth(line,rate,id);
   }
 }
 async function speakBlock(el,onDone,initial=false){
-  const id=epoch,line=english(el);
+  const id=epoch,line=english(el),turn=++lookahead;
   if(!/[a-z]/i.test(line)){queueMicrotask(()=>{if(id===epoch)onDone()});return}
   try{
     ctx??=new AudioContext();
@@ -870,12 +895,12 @@ async function speakBlock(el,onDone,initial=false){
     source.start();
     startWordScan(line,clip.duration*1000);
     updatePlayerUI();
-    if(!loopLine)prefetch(ttsBlocks.slice(ttsIdx,ttsIdx+5),ttsRate,id)
+    if(!loopLine)prefetch(ttsBlocks.slice(ttsIdx,ttsIdx+5),ttsRate,id,turn)
       .catch(err=>console.warn('Kokoro 预读中断',err));
   }catch(err){
     if(id!==epoch)return;
     console.warn('Kokoro',err);
-    epoch++;
+    cancelWork();
     if(source){source.onended=null;source.disconnect();source=null}
     hideMeter();stopWordScan();
     ttsActive=false;ttsPaused=true;
@@ -923,13 +948,13 @@ function pauseOrResume() {
   }else{
     ttsPaused=true;ttsActive=false;
     if(source){ctx.suspend();pauseWordScan()}
-    else{epoch++;hideMeter()}
+    else{cancelWork();hideMeter()}
   }
   updatePlayerUI();
 }
 function stopSpeech() {
   cancelPrep();loopLine=false;byId("repeat").textContent="↻ 单句";byId("repeat").setAttribute("aria-pressed","false");
-  epoch++;clearTimeout(pendingNav);
+  cancelWork();clearTimeout(pendingNav);
   if(source){source.onended=null;source.stop();source.disconnect();source=null}
   hideMeter();
   ttsActive = false;
